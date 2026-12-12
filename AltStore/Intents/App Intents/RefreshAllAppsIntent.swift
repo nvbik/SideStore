@@ -6,6 +6,7 @@
 //  Copyright © 2023 Riley Testut. All rights reserved.
 //
 
+import Foundation
 import AppIntents
 
 // Shouldn't conform types we don't own to protocols we don't own, so make custom
@@ -134,13 +135,25 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
     
     init()
     {
-        self.init(presentsNotifications: false)
+        self.init(presentsNotifications: true)
     }
     
     func perform() async throws -> some IntentResult & ProvidesDialog
     {
+        CellularRefreshManager.shared.isShortcutCellularBypassActive = true
+        defer {
+            CellularRefreshManager.shared.isShortcutCellularBypassActive = false
+        }
+
         do
         {
+            // If refreshing on cellular data with Cellular Refresh enabled, bring SideStore to foreground
+            // immediately so iOS allows opening the TurnOffData / TurnOnData shortcuts.
+            if await CellularRefreshManager.shared.refreshNetworkAndCheckCellularToggleNeeded()
+            {
+                try await self.requestToContinueInForeground()
+            }
+
             // Request foreground execution at ~27 seconds to gracefully handle timeout.
             let deadline: ContinuousClock.Instant = .now + .seconds(27)
             
@@ -174,10 +187,12 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
                 }
             }
             
-            return .result(dialog: "All apps have been refreshed.")
+            let summary = await InstalledAppsExpirationIntent.buildSummary()
+            return .result(dialog: IntentDialog(stringLiteral: "Làm mới thành công:\n\(summary)"))
         }
         catch
         {
+            await CellularRefreshManager.shared.turnOnDataIfNeeded()
             let intentError = IntentError(error)
             throw intentError
         }
@@ -230,6 +245,72 @@ private extension RefreshAllAppsIntent
             Task {
                 await self.operationActor.set(operation)
             }
+        }
+    }
+}
+
+
+@available(iOS 17.0, tvOS 17.0, *)
+struct InstalledAppsExpirationIntent: AppIntent
+{
+    static var title: LocalizedStringResource = "Xem số ngày còn lại"
+    static var description = IntentDescription("Hiển thị số ngày còn lại của các ứng dụng đã cài đặt trên SideStore.")
+    static var openAppWhenRun = false
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Xem số ngày còn lại của các ứng dụng")
+    }
+
+    static func formatRemainingTime(until expirationDate: Date, from now: Date = Date()) -> String
+    {
+        let interval = expirationDate.timeIntervalSince(now)
+        if interval <= 0
+        {
+            return "Đã hết hạn"
+        }
+
+        let totalHours = Int(ceil(interval / 3600.0))
+        if totalHours < 24
+        {
+            return "Còn \(totalHours) giờ"
+        }
+
+        let days = Int(ceil(interval / 86400.0))
+        return "Còn \(days) ngày"
+    }
+
+    static func buildSummary() async -> String
+    {
+        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        let now = Date()
+        let entries: [(name: String, expirationDate: Date)] = await context.perform {
+            let activeApps = InstalledApp.fetchActiveApps(in: context)
+            return activeApps
+                .sorted { $0.expirationDate < $1.expirationDate }
+                .map { ($0.name, $0.expirationDate) }
+        }
+
+        guard !entries.isEmpty else {
+            return "Hiện chưa có ứng dụng nào được cài đặt."
+        }
+
+        return entries.map { entry in
+            "• \(entry.name): \(formatRemainingTime(until: entry.expirationDate, from: now))"
+        }.joined(separator: "\n")
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog
+    {
+        do
+        {
+            try await DatabaseManager.shared.start()
+            let summary = await Self.buildSummary()
+            return .result(value: summary, dialog: IntentDialog(stringLiteral: summary))
+        }
+        catch
+        {
+            let intentError = IntentError(error)
+            throw intentError
         }
     }
 }

@@ -68,8 +68,14 @@ public enum AppConstants {
         public static let defaultODAMetadataURL       = URL(string: "https://zzz.haus/oda.json")!
         public static var defaultODAMetadataURLString: String { defaultODAMetadataURL.absoluteString }
 
-        // Proxied from upstream SideSign
-        public static let defaultClientInfo           = Constants.Anisette.defaultClientInfo
+        // Proxied from upstream SideSign, normalized to avoid Apple GSA HTTP 503 on `<macOS;` or legacy Xcode tokens
+        public static let defaultClientInfo: String   = {
+            let upstream = Constants.Anisette.defaultClientInfo
+            if upstream.contains("com.apple.dt.Xcode") {
+                return "<MacBookPro13,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+            }
+            return upstream.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;", options: [.caseInsensitive])
+        }()
         public static let defaultUserAgent            = Constants.Anisette.defaultUserAgent
 
         public enum URLs {

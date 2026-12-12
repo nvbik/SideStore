@@ -20,6 +20,17 @@ public final class CellularRefreshManager: @unchecked Sendable {
         set { lock.withLock { cachedDidTurnOffData = newValue } }
     }
 
+    private var cachedShortcutCellularBypassActive = false
+    public var isShortcutCellularBypassActive: Bool {
+        get { lock.withLock { cachedShortcutCellularBypassActive } }
+        set { lock.withLock { cachedShortcutCellularBypassActive = newValue } }
+    }
+
+    public func refreshNetworkAndCheckCellularToggleNeeded() async -> Bool {
+        await minimuxer.network.refreshEndpoint()
+        return isSupported && isEnabled && !minimuxer.network.isWifiSatisfied
+    }
+
     private init() {}
 
     public var isSupported: Bool {

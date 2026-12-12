@@ -175,8 +175,9 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
                     throw error
                 }
                 
-                content.title = NSLocalizedString("Refreshed Apps", comment: "")
-                content.body = NSLocalizedString("All apps have been refreshed.", comment: "")
+                content.title = NSLocalizedString("Làm mới ứng dụng thành công", comment: "")
+                content.body = self.formattedRefreshedAppsBody(from: results)
+                content.sound = .default
             } catch let opError as OperationError {
                 switch opError {
                 case .noConnection, .noVPN, .noInstalledApps:
@@ -244,6 +245,50 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
         catch { debugLog("Failed to save refresh attempt. \(error.localizedDescription)") }
     }
     
+    private func formattedRefreshedAppsBody(from results: [String: Result<InstalledApp, Error>]) -> String {
+        let now = Date()
+        let dbContext = self.context.dbBackgroundContext
+        var entries: [(name: String, expirationDate: Date)] = []
+
+        dbContext.performAndWait {
+            for (_, appResult) in results {
+                guard case let .success(installedApp) = appResult else { continue }
+                let resolvedApp: InstalledApp
+                if installedApp.managedObjectContext === dbContext {
+                    resolvedApp = installedApp
+                } else if let inContext = try? dbContext.existingObject(with: installedApp.objectID) as? InstalledApp {
+                    resolvedApp = inContext
+                } else {
+                    resolvedApp = installedApp
+                }
+                entries.append((name: resolvedApp.name, expirationDate: resolvedApp.expirationDate))
+            }
+        }
+
+        guard !entries.isEmpty else {
+            return NSLocalizedString("Tất cả ứng dụng đã được làm mới.", comment: "")
+        }
+
+        entries.sort { $0.expirationDate < $1.expirationDate }
+
+        return entries.map { entry in
+            let interval = entry.expirationDate.timeIntervalSince(now)
+            let remainingText: String
+            if interval <= 0 {
+                remainingText = "Đã hết hạn"
+            } else {
+                let totalHours = Int(ceil(interval / 3600.0))
+                if totalHours < 24 {
+                    remainingText = "Còn \(totalHours) giờ"
+                } else {
+                    let days = Int(ceil(interval / 86400.0))
+                    remainingText = "Còn \(days) ngày"
+                }
+            }
+            return "• \(entry.name): \(remainingText)"
+        }.joined(separator: "\n")
+    }
+
     private func cancelFinishedRefreshingNotification() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [self.refreshIdentifier])
     }

@@ -22,6 +22,14 @@ public struct ShortcutsProvider: AppShortcutsProvider
                     shortTitle: "Refresh All Apps",
                     systemImageName: "arrow.triangle.2.circlepath")
 
+        AppShortcut(intent: InstalledAppsExpirationIntent(),
+                    phrases: [
+                        "Check remaining days in \(.applicationName)",
+                        "App expiration in \(.applicationName)",
+                    ],
+                    shortTitle: "Số ngày còn lại",
+                    systemImageName: "calendar.badge.clock")
+
         AppShortcut(intent: InstallIPAIntent(),
                     phrases: [
                         "Install IPA with \(.applicationName)",

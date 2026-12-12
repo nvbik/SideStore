@@ -110,6 +110,14 @@ public actor AnisetteConfigManager {
         }
     }
     
+    public static func sanitizeClientInfo(_ clientInfo: String) -> String {
+        let trimmed = clientInfo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("com.apple.dt.Xcode") else {
+            return AppConstants.Anisette.defaultClientInfo
+        }
+        return trimmed.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;", options: [.caseInsensitive])
+    }
+
     public func loadConfig() -> AnisetteConfig {
         let ud = UserDefaults.standard
         let udClientInfo   = ud.customAnisetteClientInfo
@@ -130,7 +138,8 @@ public actor AnisetteConfigManager {
             return config
         }()
 
-        let resolvedClientInfo   = (udClientInfo?.isEmpty == false ? udClientInfo : fileConfig?.clientInfo) ?? AppConstants.Anisette.defaultClientInfo
+        let rawClientInfo        = (udClientInfo?.isEmpty == false ? udClientInfo : fileConfig?.clientInfo) ?? AppConstants.Anisette.defaultClientInfo
+        let resolvedClientInfo   = Self.sanitizeClientInfo(rawClientInfo)
         let resolvedUserAgent    = (udUserAgent?.isEmpty == false ? udUserAgent : fileConfig?.userAgent) ?? AppConstants.Anisette.defaultUserAgent
         let resolvedDeviceID     = (udDeviceID?.isEmpty == false ? udDeviceID : fileConfig?.customDeviceID)
         let resolvedLocalUserID  = (udLocalUserID?.isEmpty == false ? udLocalUserID : fileConfig?.customLocalUserID)
@@ -156,7 +165,7 @@ public actor AnisetteConfigManager {
     public func makeRequestHeaders() -> AnisetteRequestHeaders {
         let config = loadConfig()
         return AnisetteRequestHeaders().with {
-            $0.clientInfo = config.clientInfo.isEmpty ? AppConstants.Anisette.defaultClientInfo : config.clientInfo
+            $0.clientInfo = Self.sanitizeClientInfo(config.clientInfo)
             $0.userAgent  = config.userAgent.isEmpty ? AppConstants.Anisette.defaultUserAgent : config.userAgent
             if let customLU = config.customLocalUserID, !customLU.isEmpty { $0.localUserID = customLU }
             if let customDev = config.customDeviceID, !customDev.isEmpty { $0.deviceID = customDev }
@@ -172,13 +181,15 @@ public actor AnisetteConfigManager {
     }
     
     public func saveConfig(_ config: AnisetteConfig) {
+        var sanitizedConfig = config
+        sanitizedConfig.clientInfo = Self.sanitizeClientInfo(config.clientInfo)
         let encoder = Foundation.JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
-        if let data = try? encoder.encode(config) {
+        if let data = try? encoder.encode(sanitizedConfig) {
             try? data.write(to: configFileURL, options: .atomic)
         }
         let ud = UserDefaults.standard
-        ud.customAnisetteClientInfo   = config.clientInfo
+        ud.customAnisetteClientInfo   = sanitizedConfig.clientInfo
         ud.customAnisetteUserAgent    = config.userAgent
         ud.customAnisetteDeviceID     = config.customDeviceID
         ud.customAnisetteLocalUserID  = config.customLocalUserID

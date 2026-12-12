@@ -200,8 +200,8 @@ func getDeviceConnectionMode() async -> DeviceConnectionMode {
 }
 
 public func isMinimuxerReady() async -> Result<Bool, MinimuxerError> {
-    let isEnabled = CellularRefreshManager.shared.isEnabled
-    return await minimuxer.core.isReady(withNetworkCheck: !isEnabled)
+    let skipNetworkCheck = CellularRefreshManager.shared.isEnabled || CellularRefreshManager.shared.isShortcutCellularBypassActive
+    return await minimuxer.core.isReady(withNetworkCheck: !skipNetworkCheck)
 }
 
 public func ensureMinimuxerReady() async throws {

@@ -135,7 +135,6 @@ class AnisetteDataViewModel: ObservableObject {
         customRoutingInfo = ""
         customXcodeVersion = ""
         updateRawEditableJSON()
-        await save()
         showToast(text: "Reset to default configuration.")
     }
     
@@ -230,7 +229,7 @@ class AnisetteDataViewModel: ObservableObject {
         }
         
         if let val = getValue(forKeys: ["client_info", "clientInfo", "X-Mme-Client-Info"]) {
-            clientInfo = val
+            clientInfo = AnisetteConfigManager.sanitizeClientInfo(val)
         }
         if let val = getValue(forKeys: ["user_agent", "userAgent", "User-Agent"]) {
             userAgent = val
