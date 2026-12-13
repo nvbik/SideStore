@@ -277,12 +277,29 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
             if interval <= 0 {
                 remainingText = "Đã hết hạn"
             } else {
-                let totalHours = Int(ceil(interval / 3600.0))
-                if totalHours < 24 {
-                    remainingText = "Còn \(totalHours) giờ"
+                let totalSeconds = Int(interval)
+                let days = totalSeconds / 86400
+                let hours = (totalSeconds % 86400) / 3600
+                let minutes = (totalSeconds % 3600) / 60
+
+                if days > 0 {
+                    if hours > 0 {
+                        remainingText = "Còn \(days) ngày \(hours) giờ"
+                    } else if minutes > 0 {
+                        remainingText = "Còn \(days) ngày \(minutes) phút"
+                    } else {
+                        remainingText = "Còn \(days) ngày"
+                    }
+                } else if hours > 0 {
+                    if minutes > 0 {
+                        remainingText = "Còn \(hours) giờ \(minutes) phút"
+                    } else {
+                        remainingText = "Còn \(hours) giờ"
+                    }
+                } else if minutes > 0 {
+                    remainingText = "Còn \(minutes) phút"
                 } else {
-                    let days = Int(ceil(interval / 86400.0))
-                    remainingText = "Còn \(days) ngày"
+                    remainingText = "Còn dưới 1 phút"
                 }
             }
             return "• \(entry.name): \(remainingText)"

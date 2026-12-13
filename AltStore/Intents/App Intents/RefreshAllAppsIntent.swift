@@ -269,14 +269,45 @@ struct InstalledAppsExpirationIntent: AppIntent
             return "Đã hết hạn"
         }
 
-        let totalHours = Int(ceil(interval / 3600.0))
-        if totalHours < 24
-        {
-            return "Còn \(totalHours) giờ"
-        }
+        let totalSeconds = Int(interval)
+        let days = totalSeconds / 86400
+        let hours = (totalSeconds % 86400) / 3600
+        let minutes = (totalSeconds % 3600) / 60
 
-        let days = Int(ceil(interval / 86400.0))
-        return "Còn \(days) ngày"
+        if days > 0
+        {
+            if hours > 0
+            {
+                return "Còn \(days) ngày \(hours) giờ"
+            }
+            else if minutes > 0
+            {
+                return "Còn \(days) ngày \(minutes) phút"
+            }
+            else
+            {
+                return "Còn \(days) ngày"
+            }
+        }
+        else if hours > 0
+        {
+            if minutes > 0
+            {
+                return "Còn \(hours) giờ \(minutes) phút"
+            }
+            else
+            {
+                return "Còn \(hours) giờ"
+            }
+        }
+        else if minutes > 0
+        {
+            return "Còn \(minutes) phút"
+        }
+        else
+        {
+            return "Còn dưới 1 phút"
+        }
     }
 
     static func buildSummary() async -> String
