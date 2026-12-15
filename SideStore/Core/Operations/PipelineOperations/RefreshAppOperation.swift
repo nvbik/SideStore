@@ -30,6 +30,23 @@ final class RefreshAppOperation: BasePipelineOperation<InstallAppOperationContex
         }
         self.setProgress(10)
         
+        if CellularRefreshManager.shared.isStagingProfilesForShortcut {
+            debugLog("[RefreshAppOperation] Staging \(profiles.count) profile(s) for offline shortcut injection: \(self.context.bundleIdentifier)")
+            let entries = profiles.map { StagedProfileEntry(profileKey: $0.key, profileData: $0.value.data) }
+            CellularRefreshManager.shared.appendStagedApp(
+                StagedAppRefresh(
+                    bundleIdentifier: self.context.bundleIdentifier,
+                    appName: appBundle.name,
+                    profiles: entries
+                )
+            )
+            self.setProgress(100)
+            guard let app = self.context.installedApp else {
+                throw OperationError.invalidParameters("RefreshAppOperation: context.installedApp is nil")
+            }
+            return app
+        }
+
         if self.context.isCellularRefreshGroup {
             debugLog("[RefreshAppOperation] Queueing \(self.context.bundleIdentifier) into batch profile injection (isCellularRefreshGroup = true)")
             self.context.sharedContext.addPendingProfileBatch(PendingProfileBatch(

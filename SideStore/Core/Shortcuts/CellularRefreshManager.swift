@@ -10,6 +10,39 @@ import Foundation
 import UIKit
 import Minimuxer
 
+
+public struct StagedProfileEntry: Codable, Sendable {
+    public let profileKey: String
+    public let profileData: Data
+
+    public init(profileKey: String, profileData: Data) {
+        self.profileKey = profileKey
+        self.profileData = profileData
+    }
+}
+
+public struct StagedAppRefresh: Codable, Sendable {
+    public let bundleIdentifier: String
+    public let appName: String
+    public let profiles: [StagedProfileEntry]
+
+    public init(bundleIdentifier: String, appName: String, profiles: [StagedProfileEntry]) {
+        self.bundleIdentifier = bundleIdentifier
+        self.appName = appName
+        self.profiles = profiles
+    }
+}
+
+public struct StagedCellularRefreshPayload: Codable, Sendable {
+    public let createdAt: Date
+    public let apps: [StagedAppRefresh]
+
+    public init(createdAt: Date = Date(), apps: [StagedAppRefresh]) {
+        self.createdAt = createdAt
+        self.apps = apps
+    }
+}
+
 public final class CellularRefreshManager: @unchecked Sendable {
     public static let shared = CellularRefreshManager()
 
@@ -24,6 +57,80 @@ public final class CellularRefreshManager: @unchecked Sendable {
     public var isShortcutCellularBypassActive: Bool {
         get { lock.withLock { cachedShortcutCellularBypassActive } }
         set { lock.withLock { cachedShortcutCellularBypassActive = newValue } }
+    }
+
+    private var cachedStagingProfilesForShortcut = false
+    public var isStagingProfilesForShortcut: Bool {
+        get { lock.withLock { cachedStagingProfilesForShortcut } }
+        set { lock.withLock { cachedStagingProfilesForShortcut = newValue } }
+    }
+
+    private var stagedAppsBuffer: [StagedAppRefresh] = []
+
+    private var stagedPayloadFileURL: URL {
+        let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        return cachesDir.appendingPathComponent("pending-shortcut-cellular-refresh.json")
+    }
+
+    public func beginStagingSession() {
+        lock.withLock {
+            stagedAppsBuffer.removeAll()
+            cachedStagingProfilesForShortcut = true
+        }
+    }
+
+    public func appendStagedApp(_ app: StagedAppRefresh) {
+        lock.withLock {
+            stagedAppsBuffer.removeAll { $0.bundleIdentifier == app.bundleIdentifier }
+            stagedAppsBuffer.append(app)
+        }
+    }
+
+    public func endStagingSession() {
+        lock.withLock {
+            cachedStagingProfilesForShortcut = false
+        }
+    }
+
+    @discardableResult
+    public func commitStagedSession() throws -> StagedCellularRefreshPayload {
+        let apps: [StagedAppRefresh] = lock.withLock {
+            let copy = stagedAppsBuffer
+            stagedAppsBuffer.removeAll()
+            cachedStagingProfilesForShortcut = false
+            return copy
+        }
+        let payload = StagedCellularRefreshPayload(createdAt: Date(), apps: apps)
+        let data = try Foundation.JSONEncoder().encode(payload)
+        try data.write(to: stagedPayloadFileURL, options: .atomic)
+        debugLog("[CellularRefreshManager] Saved staged cellular refresh payload for \(apps.count) app(s).")
+        return payload
+    }
+
+    public func loadStagedPayload() -> StagedCellularRefreshPayload? {
+        guard let data = try? Data(contentsOf: stagedPayloadFileURL),
+              let payload = try? Foundation.JSONDecoder().decode(StagedCellularRefreshPayload.self, from: data) else {
+            return nil
+        }
+        return payload
+    }
+
+    public func clearStagedPayload() {
+        try? FileManager.default.removeItem(at: stagedPayloadFileURL)
+    }
+
+    public func ensureMinimuxerReadyForOfflineShortcut(timeout: TimeInterval = 3.0) async throws {
+        if case .success(true) = await minimuxer.core.isReady(withNetworkCheck: false) {
+            return
+        }
+        if let pairingString = PairingFileManager.shared.fetchPairingFile() {
+            let preferred = PairingFileManager.shared.preferredProtocol
+            try? await minimuxerStart(pairingString, preferred: preferred)
+        }
+        _ = await waitForMinimuxerReady(timeout: timeout)
+        if case .failure(let error) = await minimuxer.core.isReady(withNetworkCheck: false) {
+            throw error.asOperationError
+        }
     }
 
     public func refreshNetworkAndCheckCellularToggleNeeded() async -> Bool {

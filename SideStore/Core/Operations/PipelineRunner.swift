@@ -196,7 +196,7 @@ final class PipelineRunner: Sendable
         
         
         let operationsCount = operations.count
-        let isCellularRefreshGroup = (operationsCount >= 2 && CellularRefreshManager.shared.isCellularMode)
+        let isCellularRefreshGroup = !CellularRefreshManager.shared.isStagingProfilesForShortcut && (operationsCount >= 2 && CellularRefreshManager.shared.isCellularMode)
         group.isCellularRefreshGroup = isCellularRefreshGroup
         debugLog("[PipelineRunner] Configured pipeline for \(operationsCount) operation(s): isCellularRefreshGroup = \(isCellularRefreshGroup) (isCellularMode = \(CellularRefreshManager.shared.isCellularMode))")
 

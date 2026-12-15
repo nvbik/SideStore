@@ -22,6 +22,22 @@ public struct ShortcutsProvider: AppShortcutsProvider
                     shortTitle: "Refresh All Apps",
                     systemImageName: "arrow.triangle.2.circlepath")
 
+        AppShortcut(intent: PrepareCellularRefreshIntent(),
+                    phrases: [
+                        "Prepare cellular refresh in \(.applicationName)",
+                        "Download profiles in \(.applicationName)",
+                    ],
+                    shortTitle: "4G Bước 1: Tải Profile",
+                    systemImageName: "icloud.and.arrow.down")
+
+        AppShortcut(intent: ApplyCellularRefreshIntent(),
+                    phrases: [
+                        "Apply cellular refresh in \(.applicationName)",
+                        "Install profiles in \(.applicationName)",
+                    ],
+                    shortTitle: "4G Bước 2: Cài Profile",
+                    systemImageName: "checkmark.shield")
+
         AppShortcut(intent: InstalledAppsExpirationIntent(),
                     phrases: [
                         "Check remaining days in \(.applicationName)",

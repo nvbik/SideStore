@@ -8,6 +8,8 @@
 
 import Foundation
 import AppIntents
+import SideSign
+import UserNotifications
 
 // Shouldn't conform types we don't own to protocols we don't own, so make custom
 // NSError subclass that conforms to CustomLocalizedStringResourceConvertible instead.
@@ -342,6 +344,220 @@ struct InstalledAppsExpirationIntent: AppIntent
         {
             let intentError = IntentError(error)
             throw intentError
+        }
+    }
+}
+
+
+@available(iOS 17.0, tvOS 17.0, *)
+struct PrepareCellularRefreshIntent: AppIntent, ProgressReportingIntent
+{
+    static var title: LocalizedStringResource = "4G Bước 1: Tải Profile làm mới"
+    static var description = IntentDescription("Tải trước Provisioning Profile bằng 4G ở chế độ nền (không cần mở SideStore). Sau bước này, hãy tắt 4G rồi chạy Bước 2.")
+    static var openAppWhenRun = false
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("4G Bước 1: Tải Profile làm mới")
+    }
+
+    init()
+    {
+        self.progress.completedUnitCount = 0
+        self.progress.totalUnitCount = 1
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog
+    {
+        CellularRefreshManager.shared.beginStagingSession()
+        defer {
+            CellularRefreshManager.shared.endStagingSession()
+        }
+
+        do
+        {
+            try await DatabaseManager.shared.start()
+
+            let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+            let installedApps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
+
+            guard !installedApps.isEmpty else {
+                let msg = "Hiện chưa có ứng dụng nào để làm mới."
+                return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
+            }
+
+            let intentProgress = self.progress
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let operation = try? AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: false) { result in
+                    do
+                    {
+                        let results = try result.get()
+                        for (_, appResult) in results
+                        {
+                            guard case let .failure(error) = appResult else { continue }
+                            throw error
+                        }
+                        continuation.resume()
+                    }
+                    catch OperationError.noInstalledApps
+                    {
+                        continuation.resume()
+                    }
+                    catch
+                    {
+                        continuation.resume(throwing: error)
+                    }
+                }
+
+                guard let operation else {
+                    continuation.resume(throwing: OperationError.unknownResult)
+                    return
+                }
+
+                operation.ignoresServerNotFoundError = false
+                intentProgress.addChild(operation.progress, withPendingUnitCount: 1)
+            }
+
+            let payload = try CellularRefreshManager.shared.commitStagedSession()
+            let msg = "Đã tải xong profile cho \(payload.apps.count) ứng dụng. Tiếp tục tắt 4G và chạy Bước 2."
+            return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
+        }
+        catch
+        {
+            let intentError = IntentError(error)
+            throw intentError
+        }
+    }
+}
+
+@available(iOS 17.0, tvOS 17.0, *)
+struct ApplyCellularRefreshIntent: AppIntent
+{
+    static var title: LocalizedStringResource = "4G Bước 2: Cài Profile làm mới"
+    static var description = IntentDescription("Cài đặt các Profile đã tải ở Bước 1 khi đã tắt 4G (chạy nền, không cần mở SideStore). Luôn trả kết quả an toàn để Phím tắt tiếp tục bật lại 4G.")
+    static var openAppWhenRun = false
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("4G Bước 2: Cài Profile làm mới")
+    }
+
+    private func sendNotification(title: String, body: String)
+    {
+        #if !os(tvOS)
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+
+        let request = UNNotificationRequest(identifier: "sidestore.cellular.shortcut.\(UUID().uuidString)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+        #endif
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog
+    {
+        do
+        {
+            try await DatabaseManager.shared.start()
+
+            guard let payload = CellularRefreshManager.shared.loadStagedPayload(), !payload.apps.isEmpty else {
+                let msg = "Không tìm thấy profile chờ cài. Hãy chạy Bước 1 (Tải Profile) trước."
+                self.sendNotification(title: "Làm mới 4G chưa hoàn tất", body: msg)
+                return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
+            }
+
+            try await CellularRefreshManager.shared.ensureMinimuxerReadyForOfflineShortcut(timeout: 3.0)
+
+            let dbContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+            let now = Date()
+            var refreshedEntries: [(name: String, expirationDate: Date)] = []
+            var refreshedAltStoreApp: InstalledApp?
+
+            for stagedApp in payload.apps
+            {
+                var parsedProfiles: [String: ALTProvisioningProfile] = [:]
+                for entry in stagedApp.profiles
+                {
+                    try await installProvisioningProfiles(entry.profileData)
+                    if let profile = try? ALTProvisioningProfile(data: entry.profileData)
+                    {
+                        parsedProfiles[entry.profileKey] = profile
+                    }
+                }
+
+                let updatedEntry: (name: String, expirationDate: Date, isSideStore: Bool)? = try await dbContext.perform {
+                    let predicate = NSPredicate(format: "%K == %@", #keyPath(InstalledApp.bundleIdentifier), stagedApp.bundleIdentifier)
+                    guard let installedApp = InstalledApp.first(satisfying: predicate, in: dbContext),
+                          let mainProfile = parsedProfiles.values.first else {
+                        return nil
+                    }
+
+                    installedApp.update(provisioningProfile: mainProfile)
+                    for ext in installedApp.appExtensions
+                    {
+                        if let extProfile = parsedProfiles[ext.bundleIdentifier]
+                        {
+                            ext.update(provisioningProfile: extProfile)
+                        }
+                    }
+
+                    if dbContext.hasChanges
+                    {
+                        try dbContext.save()
+                    }
+
+                    return (installedApp.name, installedApp.expirationDate, installedApp.bundleIdentifier == StoreApp.altstoreAppID)
+                }
+
+                if let entry = updatedEntry
+                {
+                    refreshedEntries.append((name: entry.name, expirationDate: entry.expirationDate))
+                    if entry.isSideStore
+                    {
+                        refreshedAltStoreApp = await dbContext.perform {
+                            InstalledApp.fetchAltStore(in: dbContext)
+                        }
+                    }
+                }
+            }
+
+            await MainActor.run {
+                DatabaseManager.shared.viewContext.processPendingChanges()
+            }
+            await WidgetDataManager.publishCurrentInstalledApps(in: dbContext)
+
+            if let altStoreApp = refreshedAltStoreApp
+            {
+                let ctx = StandaloneOperationContext(steps: .scheduleExpirationWarningNotification, dbBackgroundContext: dbContext)
+                if let notifOp = try? ScheduleExpirationWarningNotificationOperation(installedApp: altStoreApp, context: ctx)
+                {
+                    try? await notifOp.execute()
+                }
+            }
+
+            CellularRefreshManager.shared.clearStagedPayload()
+
+            refreshedEntries.sort { $0.expirationDate < $1.expirationDate }
+            let summary: String
+            if refreshedEntries.isEmpty
+            {
+                summary = await InstalledAppsExpirationIntent.buildSummary()
+            }
+            else
+            {
+                summary = refreshedEntries.map { entry in
+                    "• \(entry.name): \(InstalledAppsExpirationIntent.formatRemainingTime(until: entry.expirationDate, from: now))"
+                }.joined(separator: "\n")
+            }
+
+            self.sendNotification(title: "Làm mới ứng dụng thành công", body: summary)
+            return .result(value: summary, dialog: IntentDialog(stringLiteral: "Làm mới thành công:\n\(summary)"))
+        }
+        catch
+        {
+            // Không throw lỗi để Apple Shortcuts luôn tiếp tục chạy bước Bật lại 4G ở cuối.
+            let errorMessage = "Lỗi khi cài profile: \(error.localizedDescription)"
+            self.sendNotification(title: "Làm mới ứng dụng thất bại", body: errorMessage)
+            return .result(value: errorMessage, dialog: IntentDialog(stringLiteral: errorMessage))
         }
     }
 }
