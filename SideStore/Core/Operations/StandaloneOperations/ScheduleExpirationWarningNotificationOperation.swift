@@ -10,6 +10,10 @@ import UserNotifications
 import Foundation
 import CoreData
 
+private func logExpirationWarning(_ message: String) {
+    debugLog(message)
+}
+
 final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperation<StandaloneOperationContext, Bool>, @unchecked Sendable {
     let installedApp: InstalledApp
 
@@ -50,7 +54,7 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
 
         let ud = UserDefaults.standard
         guard ud.expirationNotificationsEnabled else {
-            debugLog("[ScheduleExpirationWarningNotificationOperation] Expiration notifications disabled by user.")
+            logExpirationWarning("[ScheduleExpirationWarningNotificationOperation] Expiration notifications disabled by user.")
             return
         }
 
@@ -146,11 +150,11 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
             do {
                 try await center.add(request)
             } catch {
-                debugLog("[ScheduleExpirationWarningNotificationOperation] Failed to schedule '\(item.identifier)': \(error)")
+                logExpirationWarning("[ScheduleExpirationWarningNotificationOperation] Failed to schedule '\(item.identifier)': \(error)")
             }
         }
 
-        debugLog("[ScheduleExpirationWarningNotificationOperation] Scheduled \(limitedCandidates.count) expiration notification(s) for \(appsInfo.count) app(s).")
+        logExpirationWarning("[ScheduleExpirationWarningNotificationOperation] Scheduled \(limitedCandidates.count) expiration notification(s) for \(appsInfo.count) app(s).")
         #else
         NotificationCenter.default.post(name: NSNotification.Name("TVTopShelfItemsDidChangeNotification"), object: nil)
         #endif
