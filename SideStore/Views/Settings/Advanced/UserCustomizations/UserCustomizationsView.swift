@@ -50,6 +50,10 @@ struct UserCustomizationsView: View {
     @State private var isChecksumVerificationEnabled: Bool = UserDefaults.standard.isChecksumVerificationEnabled
     @State private var isFileSizeVerificationEnabled: Bool = UserDefaults.standard.isFileSizeVerificationEnabled
     @State private var permissionCheckingDisabled: Bool = UserDefaults.standard.permissionCheckingDisabled
+    @State private var expirationNotificationsEnabled: Bool = UserDefaults.standard.expirationNotificationsEnabled
+    @State private var expirationWarningLeadDaysText: String = String(UserDefaults.standard.expirationWarningLeadDays)
+    @State private var expirationWarningLeadHoursText: String = String(UserDefaults.standard.expirationWarningLeadHours)
+    @State private var expirationWarningRepeatHoursText: String = String(UserDefaults.standard.expirationWarningRepeatHours)
     @State private var isCellularRefreshEnabled: Bool = UserDefaults.standard.isCellularRefreshEnabled
     @State private var turnOnDataShortcutName: String = UserDefaults.standard.turnOnDataShortcutName
     @State private var turnOffDataShortcutName: String = UserDefaults.standard.turnOffDataShortcutName
@@ -338,6 +342,8 @@ struct UserCustomizationsView: View {
                 }
 
                 // Section 4: CELLULAR REFRESH
+                expirationNotificationsSection
+
                 cellularRefreshShortcutsSection
 
                 // Section 5: MINIMUXER BACKEND
@@ -592,6 +598,142 @@ struct UserCustomizationsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
         }
+    }
+
+    @ViewBuilder
+    private var expirationNotificationsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("EXPIRATION NOTIFICATIONS")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.6))
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                toggleRow(
+                    title: "Thông báo sắp hết hạn",
+                    subtitle: "Nhắc làm mới cho tất cả ứng dụng đã cài đặt",
+                    isOn: Binding(
+                        get: { expirationNotificationsEnabled },
+                        set: { newValue in
+                            expirationNotificationsEnabled = newValue
+                            UserDefaults.standard.expirationNotificationsEnabled = newValue
+                            Task { await ScheduleExpirationWarningNotificationOperation.rescheduleAllActiveApps() }
+                        }
+                    )
+                )
+
+                divider
+
+                textFieldRow(
+                    title: "Báo trước (ngày)",
+                    subtitle: "Số ngày trước khi ứng dụng hết hạn",
+                    placeholder: "1",
+                    value: expirationWarningLeadDaysText,
+                    unit: "ngày",
+                    onTap: openExpirationLeadDaysDialog
+                )
+
+                divider
+
+                textFieldRow(
+                    title: "Báo trước (giờ)",
+                    subtitle: "Số giờ cộng thêm trước khi hết hạn (0–23)",
+                    placeholder: "0",
+                    value: expirationWarningLeadHoursText,
+                    unit: "giờ",
+                    onTap: openExpirationLeadHoursDialog
+                )
+
+                divider
+
+                textFieldRow(
+                    title: "Thời gian báo lại",
+                    subtitle: "Lặp lại thông báo mỗi X giờ cho tới khi hết hạn (0 = không lặp)",
+                    placeholder: "6",
+                    value: expirationWarningRepeatHoursText,
+                    unit: "giờ",
+                    onTap: openExpirationRepeatHoursDialog
+                )
+
+                divider
+
+                SwiftUI.Button(action: resetExpirationNotificationDefaults) {
+                    HStack {
+                        Spacer()
+                        Text("Đặt lại mặc định thông báo")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.red)
+                        Spacer()
+                    }
+                    .padding(.vertical, 12)
+                }
+            }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
+    }
+
+    private func openExpirationLeadDaysDialog() {
+        editingValueText = expirationWarningLeadDaysText
+        editDialog = EditDialogState(
+            title: "Báo trước (ngày)",
+            message: "Nhập số ngày trước khi ứng dụng hết hạn (ví dụ: 1 hoặc 2).",
+            placeholder: "1",
+            keyboardType: .numberPad,
+            onSave: { text in
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let days = max(0, Int(trimmed) ?? 1)
+                UserDefaults.standard.expirationWarningLeadDays = days
+                expirationWarningLeadDaysText = String(days)
+                Task { await ScheduleExpirationWarningNotificationOperation.rescheduleAllActiveApps() }
+            }
+        )
+    }
+
+    private func openExpirationLeadHoursDialog() {
+        editingValueText = expirationWarningLeadHoursText
+        editDialog = EditDialogState(
+            title: "Báo trước (giờ)",
+            message: "Nhập số giờ cộng thêm trước khi hết hạn (từ 0 đến 23).",
+            placeholder: "0",
+            keyboardType: .numberPad,
+            onSave: { text in
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let hours = max(0, min(23, Int(trimmed) ?? 0))
+                UserDefaults.standard.expirationWarningLeadHours = hours
+                expirationWarningLeadHoursText = String(hours)
+                Task { await ScheduleExpirationWarningNotificationOperation.rescheduleAllActiveApps() }
+            }
+        )
+    }
+
+    private func openExpirationRepeatHoursDialog() {
+        editingValueText = expirationWarningRepeatHoursText
+        editDialog = EditDialogState(
+            title: "Thời gian báo lại (giờ)",
+            message: "Nhập khoảng cách giờ giữa các lần nhắc lại (0 để tắt báo lại).",
+            placeholder: "6",
+            keyboardType: .numberPad,
+            onSave: { text in
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let hours = max(0, Int(trimmed) ?? 6)
+                UserDefaults.standard.expirationWarningRepeatHours = hours
+                expirationWarningRepeatHoursText = String(hours)
+                Task { await ScheduleExpirationWarningNotificationOperation.rescheduleAllActiveApps() }
+            }
+        )
+    }
+
+    private func resetExpirationNotificationDefaults() {
+        UserDefaults.standard.expirationNotificationsEnabled = true
+        UserDefaults.standard.expirationWarningLeadDays = 1
+        UserDefaults.standard.expirationWarningLeadHours = 0
+        UserDefaults.standard.expirationWarningRepeatHours = 6
+        expirationNotificationsEnabled = true
+        expirationWarningLeadDaysText = "1"
+        expirationWarningLeadHoursText = "0"
+        expirationWarningRepeatHoursText = "6"
+        Task { await ScheduleExpirationWarningNotificationOperation.rescheduleAllActiveApps() }
     }
 
     @ViewBuilder

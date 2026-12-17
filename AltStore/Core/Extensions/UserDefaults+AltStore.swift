@@ -486,6 +486,26 @@ public extension UserDefaults
         }
     }
     
+    @objc var expirationNotificationsEnabled: Bool {
+        get { self.bool(forKey: #keyPath(UserDefaults.expirationNotificationsEnabled)) }
+        set { self.set(newValue, forKey: #keyPath(UserDefaults.expirationNotificationsEnabled)) }
+    }
+
+    @objc var expirationWarningLeadDays: Int {
+        get { self.integer(forKey: #keyPath(UserDefaults.expirationWarningLeadDays)) }
+        set { self.set(max(0, newValue), forKey: #keyPath(UserDefaults.expirationWarningLeadDays)) }
+    }
+
+    @objc var expirationWarningLeadHours: Int {
+        get { self.integer(forKey: #keyPath(UserDefaults.expirationWarningLeadHours)) }
+        set { self.set(max(0, min(23, newValue)), forKey: #keyPath(UserDefaults.expirationWarningLeadHours)) }
+    }
+
+    @objc var expirationWarningRepeatHours: Int {
+        get { self.integer(forKey: #keyPath(UserDefaults.expirationWarningRepeatHours)) }
+        set { self.set(max(0, newValue), forKey: #keyPath(UserDefaults.expirationWarningRepeatHours)) }
+    }
+
     @objc var isCellularRefreshEnabled: Bool {
         get { self.bool(forKey: #function) }
         set { self.set(newValue, forKey: #function) }
@@ -582,6 +602,10 @@ public extension UserDefaults
             #keyPath(UserDefaults.pairingFileEditSuppressedSHAs): [String: Bool](),
             #keyPath(UserDefaults.isRotateLogsOnStartupEnabled): true,
             #keyPath(UserDefaults.recreateDatabaseOnNextStart): false,
+            #keyPath(UserDefaults.expirationNotificationsEnabled): true,
+            #keyPath(UserDefaults.expirationWarningLeadDays): 1,
+            #keyPath(UserDefaults.expirationWarningLeadHours): 0,
+            #keyPath(UserDefaults.expirationWarningRepeatHours): 6,
             #keyPath(UserDefaults.isCellularRefreshEnabled): false,
             #keyPath(UserDefaults.turnOffDataShortcutName): "TurnOffData",
             #keyPath(UserDefaults.turnOnDataShortcutName): "TurnOnData",

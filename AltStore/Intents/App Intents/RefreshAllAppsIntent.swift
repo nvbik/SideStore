@@ -525,14 +525,8 @@ struct ApplyCellularRefreshIntent: AppIntent
             }
             await WidgetDataManager.publishCurrentInstalledApps(in: dbContext)
 
-            if let altStoreApp = refreshedAltStoreApp
-            {
-                let ctx = StandaloneOperationContext(steps: .scheduleExpirationWarningNotification, dbBackgroundContext: dbContext)
-                if let notifOp = try? ScheduleExpirationWarningNotificationOperation(installedApp: altStoreApp, context: ctx)
-                {
-                    try? await notifOp.execute()
-                }
-            }
+            _ = refreshedAltStoreApp
+            await ScheduleExpirationWarningNotificationOperation.rescheduleAllActiveApps(in: dbContext)
 
             CellularRefreshManager.shared.clearStagedPayload()
 

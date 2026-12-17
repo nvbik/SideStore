@@ -8,6 +8,7 @@
 
 import UserNotifications
 import Foundation
+import CoreData
 
 final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperation<StandaloneOperationContext, Bool>, @unchecked Sendable {
     let installedApp: InstalledApp
@@ -25,63 +26,156 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
             debugLog("[ScheduleExpirationWarningNotificationOperation] execute() took: \(String(format: "%.3fs", elapsed))")
         }
         try await super.executePreconditionCheck(parentProgress: parentProgress)
-        self.setProgress(10)
+        self.setProgress(20)
 
+        await Self.rescheduleAllActiveApps(in: self.context.dbBackgroundContext)
+
+        self.setProgress(100)
+        return true
+    }
+
+    public static func rescheduleAllActiveApps(in providedContext: NSManagedObjectContext? = nil) async {
+        #if !os(tvOS)
         let center = UNUserNotificationCenter.current()
-        let now = Date()
-        var expirationDate = Date()
-        self.setProgress(30)
-        installedApp.managedObjectContext?.performAndWait {
-            expirationDate = installedApp.expirationDate
+        let prefix = "\(AppManager.expirationWarningNotificationID)."
+
+        // Xóa toàn bộ thông báo sắp hết hạn cũ trước khi lên lịch mới
+        let pendingRequests = await center.pendingNotificationRequests()
+        let oldIdentifiers = pendingRequests
+            .map(\.identifier)
+            .filter { $0.hasPrefix(prefix) || $0 == AppManager.expirationWarningNotificationID }
+        if !oldIdentifiers.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: oldIdentifiers)
         }
 
-        let milestones: [(id: String, timeBeforeExp: TimeInterval, title: String, body: String)] = [
-            ("24h", 24 * 60 * 60, "SideStore Expiring Soon", "SideStore will expire in 24 hours. Open the app and refresh it to prevent it from expiring."),
-            ("6h",   6 * 60 * 60, "SideStore Expiring Extremely Soon", "SideStore will expire in 6 hours! Refresh now to prevent expiration."),
-            ("0h",   0,           "SideStore Expired", "SideStore has expired. Please refresh or reinstall the app.")
-        ]
+        let ud = UserDefaults.standard
+        guard ud.expirationNotificationsEnabled else {
+            debugLog("[ScheduleExpirationWarningNotificationOperation] Expiration notifications disabled by user.")
+            return
+        }
 
-        let allIdentifiers = milestones.map { "\(AppManager.expirationWarningNotificationID).\($0.id)" }
-        self.setProgress(50)
-        center.removePendingNotificationRequests(withIdentifiers: allIdentifiers)
+        let dbContext = providedContext ?? DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        var appsInfo: [(bundleID: String, name: String, expirationDate: Date)] = []
 
-        let startProgress = self.progress.completedUnitCount
-        let endProgress: Int64 = 95
-        #if !os(tvOS)
-        let range = endProgress - startProgress
-        let count = milestones.count
-        
-        for (index, milestone) in milestones.enumerated() {
-            if range > 0 {
-                let percent = startProgress + Int64(Double(index + 1) / Double(count) * Double(range))
-                self.setProgress(percent)
+        dbContext.performAndWait {
+            let activeApps = InstalledApp.fetchActiveApps(in: dbContext)
+            appsInfo = activeApps.map { ($0.bundleIdentifier, $0.name, $0.expirationDate) }
+        }
+
+        guard !appsInfo.isEmpty else { return }
+
+        let leadDays = max(0, ud.expirationWarningLeadDays)
+        let leadHours = max(0, min(23, ud.expirationWarningLeadHours))
+        let repeatHours = max(0, ud.expirationWarningRepeatHours)
+
+        let leadSeconds = TimeInterval(leadDays * 86400 + leadHours * 3600)
+        let repeatSeconds = TimeInterval(repeatHours * 3600)
+        let now = Date()
+
+        struct PendingCandidate {
+            let identifier: String
+            let targetDate: Date
+            let title: String
+            let body: String
+        }
+
+        var candidates: [PendingCandidate] = []
+
+        for app in appsInfo {
+            let safeBundleID = app.bundleID.replacingOccurrences(of: " ", with: "_")
+            var offsets: [TimeInterval] = []
+
+            if leadSeconds > 0 {
+                offsets.append(leadSeconds)
+                if repeatSeconds > 0 {
+                    var nextOffset = leadSeconds - repeatSeconds
+                    var safetyCounter = 0
+                    while nextOffset > 0 && safetyCounter < 48 {
+                        offsets.append(nextOffset)
+                        nextOffset -= repeatSeconds
+                        safetyCounter += 1
+                    }
+                }
             }
-            
-            let identifier = "\(AppManager.expirationWarningNotificationID).\(milestone.id)"
-            let targetDate = expirationDate.addingTimeInterval(-milestone.timeBeforeExp)
-            let triggerInterval = targetDate.timeIntervalSince(now)
 
-            // Skip milestones that are already in the past
-            guard triggerInterval > 0 else { continue }
+            // Luôn có mốc 0 giờ (đã hết hạn)
+            offsets.append(0)
+
+            for (idx, offset) in offsets.enumerated() {
+                let targetDate = app.expirationDate.addingTimeInterval(-offset)
+                guard targetDate.timeIntervalSince(now) > 1 else { continue }
+
+                let identifier = "\(prefix)\(safeBundleID).\(idx).\(Int(offset))"
+                let title: String
+                let body: String
+
+                if offset <= 0 {
+                    title = "\(app.name) đã hết hạn"
+                    body = "\(app.name) đã hết hạn. Hãy mở SideStore hoặc chạy Phím tắt để làm mới."
+                } else {
+                    let remainingLabel = Self.formatOffset(offset)
+                    title = "\(app.name) sắp hết hạn"
+                    body = "\(app.name) sẽ hết hạn sau \(remainingLabel). Mở SideStore hoặc chạy Phím tắt để làm mới."
+                }
+
+                candidates.append(PendingCandidate(
+                    identifier: identifier,
+                    targetDate: targetDate,
+                    title: title,
+                    body: body
+                ))
+            }
+        }
+
+        // iOS giới hạn tối đa 64 pending local notifications; ưu tiên 56 mốc gần nhất
+        candidates.sort { $0.targetDate < $1.targetDate }
+        let limitedCandidates = candidates.prefix(56)
+
+        for item in limitedCandidates {
+            let triggerInterval = item.targetDate.timeIntervalSince(now)
+            guard triggerInterval > 1 else { continue }
 
             let content = UNMutableNotificationContent()
-            content.title = NSLocalizedString(milestone.title, comment: "")
-            content.body = NSLocalizedString(milestone.body, comment: "")
+            content.title = item.title
+            content.body = item.body
             content.sound = .default
 
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: triggerInterval, repeats: false)
-            let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+            let request = UNNotificationRequest(identifier: item.identifier, content: content, trigger: trigger)
 
             do {
                 try await center.add(request)
             } catch {
-                debugLog("[ScheduleExpirationWarningNotificationOperation] Failed to schedule notification '\(identifier)': \(error)")
+                debugLog("[ScheduleExpirationWarningNotificationOperation] Failed to schedule '\(item.identifier)': \(error)")
             }
         }
+
+        debugLog("[ScheduleExpirationWarningNotificationOperation] Scheduled \(limitedCandidates.count) expiration notification(s) for \(appsInfo.count) app(s).")
         #else
         NotificationCenter.default.post(name: NSNotification.Name("TVTopShelfItemsDidChangeNotification"), object: nil)
         #endif
-        self.setProgress(100)
-        return true
+    }
+
+    private static func formatOffset(_ seconds: TimeInterval) -> String {
+        let totalSeconds = Int(seconds)
+        let days = totalSeconds / 86400
+        let hours = (totalSeconds % 86400) / 3600
+        let minutes = (totalSeconds % 3600) / 60
+
+        if days > 0 {
+            if hours > 0 {
+                return "\(days) ngày \(hours) giờ"
+            }
+            return "\(days) ngày"
+        } else if hours > 0 {
+            if minutes > 0 {
+                return "\(hours) giờ \(minutes) phút"
+            }
+            return "\(hours) giờ"
+        } else if minutes > 0 {
+            return "\(minutes) phút"
+        } else {
+            return "dưới 1 phút"
+        }
     }
 }

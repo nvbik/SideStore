@@ -25,6 +25,26 @@ public actor AnisetteServersManager {
     public static let shared = AnisetteServersManager()
     public static let defaultSource = AppConstants.Anisette.Servers.defaultSource
 
+    private static let builtInExtraServers: [AnisetteServerItem] = [
+        AnisetteServerItem(name: "iLoader", address: "https://ani.iloader.app", isHidden: false),
+        AnisetteServerItem(name: "StikStore 3", address: "https://ani3.stikstore.app", isHidden: false),
+        AnisetteServerItem(name: "StikStore 2", address: "https://ani2.stikstore.app", isHidden: false),
+    ]
+
+    private func ensureBuiltInExtraServers(in items: [AnisetteServerItem]) -> [AnisetteServerItem] {
+        var result = items
+        let existingAddresses = Set(result.map { $0.address.lowercased() })
+        let missing = Self.builtInExtraServers.filter { !existingAddresses.contains($0.address.lowercased()) }
+        guard !missing.isEmpty else { return result }
+
+        if let newIdx = result.firstIndex(where: { $0.address.lowercased() == "https://new.ani.sidestore.io" }) {
+            result.insert(contentsOf: missing, at: newIdx + 1)
+        } else {
+            result.append(contentsOf: missing)
+        }
+        return result
+    }
+
     private var inMemoryServersCache: [AnisetteServerItem]?
     private var isSyncing: Bool = false
 
@@ -72,7 +92,8 @@ public actor AnisetteServersManager {
 
         guard fileManager.fileExists(atPath: targetURL.path),
               let data = try? Data(contentsOf: targetURL) else {
-            return []
+            let defaults = [AnisetteServerItem(name: "SideStore (New)", address: AppConstants.Anisette.Servers.defaultServerURL, isHidden: false)]
+            return ensureBuiltInExtraServers(in: defaults)
         }
 
         let decoder = Foundation.JSONDecoder()
@@ -89,6 +110,7 @@ public actor AnisetteServersManager {
             }
         }
 
+        items = ensureBuiltInExtraServers(in: items)
         inMemoryServersCache = items
         return items
     }
@@ -109,6 +131,10 @@ public actor AnisetteServersManager {
         let currentURL = UserDefaults.standard.menuAnisetteURL
         if !active.contains(currentURL), let first = active.first {
             UserDefaults.standard.menuAnisetteURL = first
+            if first != currentURL {
+                AnisetteConfigManager.shared.anisetteAdiBlob = nil
+                debugLog("[AnisetteServersManager] Server changed automatically -> reset adi.pb")
+            }
         }
     }
 
@@ -254,7 +280,7 @@ public actor AnisetteServersManager {
             inMemoryServersCache = nil
             let sourceURL = UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList
             let remoteServers = try await fetchRemoteServers(serverSource: sourceURL)
-            let rawItems = remoteServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
+            let rawItems = ensureBuiltInExtraServers(in: remoteServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) })
             saveLocalServers(rawItems)
             return rawItems
         }
@@ -368,6 +394,7 @@ public actor AnisetteServersManager {
             mergedItems.append(AnisetteServerItem(name: newRemote.name, address: newRemote.address, isHidden: false))
         }
 
+        mergedItems = ensureBuiltInExtraServers(in: mergedItems)
         saveLocalServers(mergedItems)
         return mergedItems
     }
