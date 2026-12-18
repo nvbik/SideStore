@@ -506,6 +506,11 @@ public extension UserDefaults
         set { self.set(max(0, newValue), forKey: #keyPath(UserDefaults.expirationWarningRepeatHours)) }
     }
 
+    @objc var expirationNotificationExcludedBundleIDs: [String] {
+        get { self.stringArray(forKey: #keyPath(UserDefaults.expirationNotificationExcludedBundleIDs)) ?? [] }
+        set { self.set(newValue, forKey: #keyPath(UserDefaults.expirationNotificationExcludedBundleIDs)) }
+    }
+
     @objc var isCellularRefreshEnabled: Bool {
         get { self.bool(forKey: #function) }
         set { self.set(newValue, forKey: #function) }
@@ -556,8 +561,8 @@ public extension UserDefaults
             #keyPath(UserDefaults.keepAnisetteDataAfterLogout): true,
             #keyPath(UserDefaults.keepAnisetteHeadersAfterLogout): true,
             #keyPath(UserDefaults.keepSideSignHeadersAfterLogout): true,
-            #keyPath(UserDefaults.isBackgroundRefreshEnabled): true,
-            #keyPath(UserDefaults.isBackgroundServiceEnabled): true,
+            #keyPath(UserDefaults.isBackgroundRefreshEnabled): false,
+            #keyPath(UserDefaults.isBackgroundServiceEnabled): false,
             #keyPath(UserDefaults.isBetaUpdatesEnabled): false,
             #keyPath(UserDefaults.permissionCheckingDisabled): true,
             #keyPath(UserDefaults.isBundleIDVerificationEnabled): true,
@@ -606,6 +611,7 @@ public extension UserDefaults
             #keyPath(UserDefaults.expirationWarningLeadDays): 1,
             #keyPath(UserDefaults.expirationWarningLeadHours): 0,
             #keyPath(UserDefaults.expirationWarningRepeatHours): 6,
+            #keyPath(UserDefaults.expirationNotificationExcludedBundleIDs): [String](),
             #keyPath(UserDefaults.isCellularRefreshEnabled): false,
             #keyPath(UserDefaults.turnOffDataShortcutName): "TurnOffData",
             #keyPath(UserDefaults.turnOnDataShortcutName): "TurnOnData",

@@ -657,6 +657,28 @@ struct UserCustomizationsView: View {
 
                 divider
 
+                NavigationLink(destination: ExpirationNotificationAppsView()) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ứng dụng nhận thông báo")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(.white)
+                            Text("Chọn từng ứng dụng được phép gửi nhắc hết hạn")
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundColor(Color.white.opacity(0.6))
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Color.white.opacity(0.4))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 50)
+                }
+
+                divider
+
                 SwiftUI.Button(action: resetExpirationNotificationDefaults) {
                     HStack {
                         Spacer()
@@ -729,6 +751,7 @@ struct UserCustomizationsView: View {
         UserDefaults.standard.expirationWarningLeadDays = 1
         UserDefaults.standard.expirationWarningLeadHours = 0
         UserDefaults.standard.expirationWarningRepeatHours = 6
+        UserDefaults.standard.expirationNotificationExcludedBundleIDs = []
         expirationNotificationsEnabled = true
         expirationWarningLeadDaysText = "1"
         expirationWarningLeadHoursText = "0"
@@ -1215,6 +1238,146 @@ struct UserCustomizationsView: View {
             exit(0)
         } else {
             syncMinimuxerBackendFromUserDefaults()
+        }
+    }
+}
+
+
+private struct ExpirationNotificationAppsView: View {
+    private struct AppRow: Identifiable {
+        let id: String
+        let name: String
+        let expirationDate: Date
+    }
+
+    @State private var apps: [AppRow] = []
+    @State private var excludedBundleIDs: Set<String> = Set(UserDefaults.standard.expirationNotificationExcludedBundleIDs)
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if apps.isEmpty {
+                    Text("Hiện chưa có ứng dụng nào đang hoạt động.")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(Color.white.opacity(0.7))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 32)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(app.name)
+                                        .font(.system(size: 17, weight: .bold))
+                                        .foregroundColor(.white)
+                                    Text(remainingText(until: app.expirationDate))
+                                        .font(.system(size: 12, weight: .regular))
+                                        .foregroundColor(Color.white.opacity(0.6))
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { !excludedBundleIDs.contains(app.id) },
+                                    set: { isEnabled in
+                                        if isEnabled {
+                                            excludedBundleIDs.remove(app.id)
+                                        } else {
+                                            excludedBundleIDs.insert(app.id)
+                                        }
+                                        persistAndReschedule()
+                                    }
+                                ))
+                                .labelsHidden()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 54)
+
+                            if index < apps.count - 1 {
+                                Rectangle()
+                                    .fill(Color.settingsDivider)
+                                    .frame(height: 1)
+                                    .padding(.leading, 16)
+                            }
+                        }
+                    }
+                    .background(Color.settingsRowBackground)
+                    .cornerRadius(14)
+
+                    HStack(spacing: 12) {
+                        SwiftUI.Button {
+                            excludedBundleIDs.removeAll()
+                            persistAndReschedule()
+                        } label: {
+                            Text("Chọn tất cả")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Color.settingsRowBackground)
+                                .cornerRadius(12)
+                        }
+
+                        SwiftUI.Button {
+                            excludedBundleIDs = Set(apps.map(\.id))
+                            persistAndReschedule()
+                        } label: {
+                            Text("Bỏ chọn tất cả")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.red)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Color.settingsRowBackground)
+                                .cornerRadius(12)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+        }
+        .background(Color(uiColor: ThemeManager.shared.backgroundColor).ignoresSafeArea())
+        .navigationTitle("Ứng dụng nhận thông báo")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            loadActiveApps()
+        }
+    }
+
+    private func loadActiveApps() {
+        excludedBundleIDs = Set(UserDefaults.standard.expirationNotificationExcludedBundleIDs)
+        let context = DatabaseManager.shared.viewContext
+        context.performAndWait {
+            let activeApps = InstalledApp.fetchActiveApps(in: context)
+            apps = activeApps
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                .map { AppRow(id: $0.bundleIdentifier, name: $0.name, expirationDate: $0.expirationDate) }
+        }
+    }
+
+    private func persistAndReschedule() {
+        UserDefaults.standard.expirationNotificationExcludedBundleIDs = Array(excludedBundleIDs)
+        Task {
+            await ScheduleExpirationWarningNotificationOperation.rescheduleAllActiveApps()
+        }
+    }
+
+    private func remainingText(until expirationDate: Date) -> String {
+        let interval = expirationDate.timeIntervalSinceNow
+        if interval <= 0 {
+            return "Đã hết hạn"
+        }
+        let totalSeconds = Int(interval)
+        let days = totalSeconds / 86400
+        let hours = (totalSeconds % 86400) / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        if days > 0 {
+            return hours > 0 ? "Còn \(days) ngày \(hours) giờ" : "Còn \(days) ngày"
+        } else if hours > 0 {
+            return minutes > 0 ? "Còn \(hours) giờ \(minutes) phút" : "Còn \(hours) giờ"
+        } else if minutes > 0 {
+            return "Còn \(minutes) phút"
+        } else {
+            return "Còn dưới 1 phút"
         }
     }
 }

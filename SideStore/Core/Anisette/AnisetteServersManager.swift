@@ -92,7 +92,7 @@ public actor AnisetteServersManager {
 
         guard fileManager.fileExists(atPath: targetURL.path),
               let data = try? Data(contentsOf: targetURL) else {
-            let defaults = [AnisetteServerItem(name: "SideStore (New)", address: AppConstants.Anisette.Servers.defaultServerURL, isHidden: false)]
+            let defaults = [AnisetteServerItem(name: "jkcoxson", address: AppConstants.Anisette.Servers.defaultServerURL, isHidden: false)]
             return ensureBuiltInExtraServers(in: defaults)
         }
 

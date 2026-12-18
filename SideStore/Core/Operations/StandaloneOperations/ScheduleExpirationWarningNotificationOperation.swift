@@ -61,9 +61,12 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
         let dbContext = providedContext ?? DatabaseManager.shared.persistentContainer.newBackgroundContext()
         var appsInfo: [(bundleID: String, name: String, expirationDate: Date)] = []
 
+        let excludedBundleIDs = Set(ud.expirationNotificationExcludedBundleIDs)
         dbContext.performAndWait {
             let activeApps = InstalledApp.fetchActiveApps(in: dbContext)
-            appsInfo = activeApps.map { ($0.bundleIdentifier, $0.name, $0.expirationDate) }
+            appsInfo = activeApps
+                .filter { !excludedBundleIDs.contains($0.bundleIdentifier) }
+                .map { ($0.bundleIdentifier, $0.name, $0.expirationDate) }
         }
 
         guard !appsInfo.isEmpty else { return }
