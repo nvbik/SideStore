@@ -9,6 +9,7 @@
 import Foundation
 import CoreData
 import SideSign
+import UserNotifications
 
 public final class MaintenanceManager {
     public static let shared = MaintenanceManager()
@@ -82,6 +83,67 @@ public final class MaintenanceManager {
 
         completedCounter = Self.currentMaintenanceCounter
         debugLog("[MaintenanceManager] Maintenance up to counter \(Self.currentMaintenanceCounter) complete.")
+    }
+
+    public func eraseAllData() async {
+        debugLog("[MaintenanceManager] Starting full SideStore data wipe...")
+
+        // 1. Đăng xuất tài khoản, xóa chứng chỉ, Keychain và bộ nhớ đệm Anisette/SideSign
+        await AuthManager.shared.signOut(keepCertificate: false, keepAnisetteData: false, keepAnisetteHeaders: false)
+        Keychain.shared.clearAll()
+        AnisetteDataManager.shared.clearCache()
+        AnisetteConfigManager.shared.resetToDefaults()
+        SideSignConfigManager.shared.resetToDefaults()
+        CellularRefreshManager.shared.clearStagedPayload()
+
+        // 2. Xóa toàn bộ thông báo cục bộ đang chờ & đã gửi
+        #if !os(tvOS)
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+        #endif
+
+        // 3. Xóa toàn bộ UserDefaults (standard + App Group suites)
+        if let bundleID = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: bundleID)
+        }
+        for appGroup in Bundle.main.appGroups {
+            UserDefaults(suiteName: appGroup)?.removePersistentDomain(forName: appGroup)
+        }
+        UserDefaults.standard.synchronize()
+
+        // 4. Xóa toàn bộ tệp trong Documents, Application Support, Caches, tmp, App Group và thư mục Database
+        let fileManager = FileManager.default
+        let directoriesToClear: [URL?] = [
+            fileManager.documentsDirectory,
+            fileManager.applicationSupportDirectory,
+            fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first,
+            fileManager.temporaryDirectory,
+            fileManager.altstoreSharedDirectory,
+            PersistentContainer.defaultDirectoryURL()
+        ]
+
+        for dirURL in directoriesToClear.compactMap({ $0 }) {
+            guard let items = try? fileManager.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil, options: []) else {
+                continue
+            }
+            for item in items {
+                try? fileManager.removeItem(at: item)
+            }
+        }
+
+        if let libraryDir = fileManager.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            let leftoverFiles = [
+                "anisette-config.json",
+                "anisette-server-headers.json",
+                "sidesign-config.json"
+            ]
+            for fileName in leftoverFiles {
+                try? fileManager.removeItem(at: libraryDir.appendingPathComponent(fileName))
+            }
+        }
+
+        debugLog("[MaintenanceManager] Full SideStore data wipe completed.")
     }
 
 }

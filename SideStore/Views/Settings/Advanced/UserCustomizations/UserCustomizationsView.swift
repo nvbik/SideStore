@@ -20,6 +20,7 @@ struct UserCustomizationsView: View {
     @State private var selectedBackgroundServiceMode: BackgroundServiceMode = UserDefaults.standard.backgroundServiceMode
     @State private var useOnDeviceAnisette: Bool = UserDefaults.standard.useOnDeviceAnisette
     @State private var showAnisetteRestartConfirmation: Bool = false
+    @State private var showEraseAllDataConfirmation: Bool = false
     @State private var customizeInfoPlist: Bool = UserDefaults.standard.customizeInfoPlist
     @State private var preferSheetForInfoPlistCustomization: Bool = UserDefaults.standard.preferSheetForInfoPlistCustomization
     @State private var customizeEntitlements: Bool = UserDefaults.standard.customizeEntitlements
@@ -440,6 +441,8 @@ struct UserCustomizationsView: View {
                     .background(Color.settingsRowBackground)
                     .cornerRadius(14)
                 }
+
+                eraseAllDataSection
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -450,6 +453,19 @@ struct UserCustomizationsView: View {
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
+        .alert("Xóa toàn bộ dữ liệu SideStore?", isPresented: $showEraseAllDataConfirmation) {
+            SwiftUI.Button("Xóa toàn bộ", role: .destructive) {
+                Task {
+                    await MaintenanceManager.shared.eraseAllData()
+                    await MainActor.run {
+                        exit(0)
+                    }
+                }
+            }
+            SwiftUI.Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Thao tác này sẽ xóa toàn bộ tài khoản Apple ID, chứng chỉ ký, pairing file, cài đặt, cơ sở dữ liệu và bộ nhớ đệm của SideStore về trạng thái như mới cài. Ứng dụng sẽ tự đóng sau khi xóa.")
+        }
         .alert("Restart Required", isPresented: $showAnisetteRestartConfirmation) {
             SwiftUI.Button("Restart Now", role: .destructive) {
                 Task {
@@ -757,6 +773,42 @@ struct UserCustomizationsView: View {
         expirationWarningLeadHoursText = "0"
         expirationWarningRepeatHoursText = "6"
         Task { await ScheduleExpirationWarningNotificationOperation.rescheduleAllActiveApps() }
+    }
+
+    @ViewBuilder
+    private var eraseAllDataSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("DỮ LIỆU ỨNG DỤNG")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.6))
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                SwiftUI.Button(action: {
+                    showEraseAllDataConfirmation = true
+                }) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Xóa toàn bộ dữ liệu SideStore")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(.red)
+                            Text("Đặt lại tài khoản, pairing file, cài đặt và toàn bộ bộ nhớ đệm về mặc định")
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundColor(Color.white.opacity(0.6))
+                        }
+                        Spacer()
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.red)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 54)
+                }
+            }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
     }
 
     @ViewBuilder
