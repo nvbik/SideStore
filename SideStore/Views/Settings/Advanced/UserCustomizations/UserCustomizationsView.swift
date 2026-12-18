@@ -1335,7 +1335,7 @@ private struct ExpirationNotificationAppsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
         }
-        .background(Color(uiColor: ThemeManager.shared.backgroundColor).ignoresSafeArea())
+        .background(Color(uiColor: .settingsBackground).ignoresSafeArea())
         .navigationTitle("Ứng dụng nhận thông báo")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
