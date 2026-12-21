@@ -25,28 +25,19 @@ public actor AnisetteServersManager {
     public static let shared = AnisetteServersManager()
     public static let defaultSource = AppConstants.Anisette.Servers.defaultSource
 
-    private static let builtInExtraServers: [AnisetteServerItem] = [
-        AnisetteServerItem(name: "iLoader", address: "https://ani.iloader.app", isHidden: false),
+    public static let builtInDefaultServers: [AnisetteServerItem] = [
+        AnisetteServerItem(name: "SideStore (New)", address: "https://new.ani.sidestore.io", isHidden: false),
         AnisetteServerItem(name: "StikStore 3", address: "https://ani3.stikstore.app", isHidden: false),
         AnisetteServerItem(name: "StikStore 2", address: "https://ani2.stikstore.app", isHidden: false),
+        AnisetteServerItem(name: "iLoader", address: "https://ani.iloader.app", isHidden: false),
+        AnisetteServerItem(name: "iLoader 2", address: "https://ani2.iloader.app", isHidden: false),
+        AnisetteServerItem(name: "SideStore", address: "https://ani.sidestore.io", isHidden: false),
+        AnisetteServerItem(name: "SideStore (.app)", address: "https://ani.sidestore.app", isHidden: false),
+        AnisetteServerItem(name: "SideStore (.zip)", address: "https://ani.sidestore.zip", isHidden: false),
+        AnisetteServerItem(name: "SideStore (Windows ADI)", address: "https://win.ani.sidestore.io", isHidden: false),
     ]
 
-    private func ensureBuiltInExtraServers(in items: [AnisetteServerItem]) -> [AnisetteServerItem] {
-        var result = items
-        let existingAddresses = Set(result.map { $0.address.lowercased() })
-        let missing = Self.builtInExtraServers.filter { !existingAddresses.contains($0.address.lowercased()) }
-        guard !missing.isEmpty else { return result }
-
-        if let newIdx = result.firstIndex(where: { $0.address.lowercased() == "https://new.ani.sidestore.io" }) {
-            result.insert(contentsOf: missing, at: newIdx + 1)
-        } else {
-            result.append(contentsOf: missing)
-        }
-        return result
-    }
-
     private var inMemoryServersCache: [AnisetteServerItem]?
-    private var isSyncing: Bool = false
 
     private let userFacingFileURL: URL = {
         let docs = FileManager.default.documentsDirectory
@@ -60,40 +51,37 @@ public actor AnisetteServersManager {
         return dir.appendingPathComponent("anisette-servers-backup.json")
     }()
 
-    private let rawImportedBackupFileURL: URL = {
-        let appSupport = FileManager.default.applicationSupportDirectory
-        let dir = appSupport.appendingPathComponent("SideStore", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("raw-imported-backup.json")
-    }()
-
-    private let lastDailySyncKey = "AnisetteServersManager.lastDailySyncTimestamp"
-    private let lastDailySyncSuccessKey = "AnisetteServersManager.lastDailySyncSuccess"
-    private let lastFailureSyncKey = "AnisetteServersManager.lastFailureSyncTimestamp"
+    private let customLocalListMigrationKey = "AnisetteServersManager.customLocalListMigratedV1"
 
     private init() {}
 
     // MARK: - Local Persistence & In-Memory Caching
 
     public func loadLocalServers() -> [AnisetteServerItem] {
-        if let cached = inMemoryServersCache {
+        // One-time migration away from legacy remote servers.json catalog to the built-in curated list
+        if !UserDefaults.standard.bool(forKey: customLocalListMigrationKey) {
+            UserDefaults.standard.set(true, forKey: customLocalListMigrationKey)
+            UserDefaults.standard.menuAnisetteURL = AppConstants.Anisette.Servers.defaultServerURL
+            saveLocalServers(Self.builtInDefaultServers)
+            return Self.builtInDefaultServers
+        }
+
+        if let cached = inMemoryServersCache, !cached.isEmpty {
             return cached
         }
 
         let fileManager = FileManager.default
 
-        // If user-facing file was deleted by user, restore from private internal mirror backup
         if !fileManager.fileExists(atPath: userFacingFileURL.path) && fileManager.fileExists(atPath: privateBackupFileURL.path) {
             try? fileManager.copyItem(at: privateBackupFileURL, to: userFacingFileURL)
-            debugLog("[AnisetteServersManager] User-facing file was missing. Successfully restored from private mirror backup.")
         }
 
         let targetURL = fileManager.fileExists(atPath: userFacingFileURL.path) ? userFacingFileURL : privateBackupFileURL
 
         guard fileManager.fileExists(atPath: targetURL.path),
               let data = try? Data(contentsOf: targetURL) else {
-            let defaults = [AnisetteServerItem(name: "jkcoxson", address: AppConstants.Anisette.Servers.defaultServerURL, isHidden: false)]
-            return ensureBuiltInExtraServers(in: defaults)
+            saveLocalServers(Self.builtInDefaultServers)
+            return Self.builtInDefaultServers
         }
 
         let decoder = Foundation.JSONDecoder()
@@ -110,378 +98,140 @@ public actor AnisetteServersManager {
             }
         }
 
-        items = ensureBuiltInExtraServers(in: items)
+        if items.isEmpty {
+            items = Self.builtInDefaultServers
+            saveLocalServers(items)
+            return items
+        }
+
         inMemoryServersCache = items
         return items
     }
 
     public func saveLocalServers(_ items: [AnisetteServerItem]) {
-        inMemoryServersCache = items
+        let finalItems = items.isEmpty ? Self.builtInDefaultServers : items
+        inMemoryServersCache = finalItems
 
         let encoder = Foundation.JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
-        if let data = try? encoder.encode(items) {
-            // 1. Write to user-facing Documents directory
+        if let data = try? encoder.encode(finalItems) {
             try? data.write(to: userFacingFileURL, options: .atomic)
-            // 2. Mirror write to internal Application Support backup directory
             try? data.write(to: privateBackupFileURL, options: .atomic)
         }
 
-        let active = items.filter { !$0.isHidden }.map(\.address)
+        let active = finalItems.filter { !$0.isHidden }.map(\.address)
         let currentURL = UserDefaults.standard.menuAnisetteURL
-        if !active.contains(currentURL), let first = active.first {
+        if !active.contains(where: { $0.caseInsensitiveCompare(currentURL) == .orderedSame }), let first = active.first {
             UserDefaults.standard.menuAnisetteURL = first
-            if first != currentURL {
+            if first.caseInsensitiveCompare(currentURL) != .orderedSame {
                 AnisetteConfigManager.shared.anisetteAdiBlob = nil
-                debugLog("[AnisetteServersManager] Server changed automatically -> reset adi.pb")
+                debugLog("[AnisetteServersManager] Server changed automatically -> reset adi.pb & syncing client config")
+                Task {
+                    try? await AnisetteConfigManager.shared.syncFromServerAndApplyClientConfig(serverURLString: first)
+                }
             }
         }
     }
 
     public func getActiveServerURLs() -> [String] {
         let servers = loadLocalServers()
-        return servers.filter { !$0.isHidden }.map(\.address)
+        let active = servers.filter { !$0.isHidden }.map(\.address)
+        return active.isEmpty ? Self.builtInDefaultServers.map(\.address) : active
     }
 
-    // MARK: - Offline File Mode State Keys
+    // MARK: - Custom Server Management & Next Server Failover
 
-    private let isOfflineModeKey = "AnisetteServersManager.isOfflineMode"
-    private let importedFileNameKey = "AnisetteServersManager.importedFileName"
+    @discardableResult
+    public func addCustomServer(name: String, address: String) -> [AnisetteServerItem] {
+        var normalizedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !normalizedAddress.lowercased().hasPrefix("http://") && !normalizedAddress.lowercased().hasPrefix("https://") {
+            normalizedAddress = "https://\(normalizedAddress)"
+        }
+        while normalizedAddress.hasSuffix("/") {
+            normalizedAddress.removeLast()
+        }
+
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.isEmpty ? (URL(string: normalizedAddress)?.host ?? normalizedAddress) : trimmedName
+
+        var items = loadLocalServers()
+        if let existingIndex = items.firstIndex(where: { $0.address.caseInsensitiveCompare(normalizedAddress) == .orderedSame }) {
+            items[existingIndex].name = displayName
+            items[existingIndex].isHidden = false
+        } else {
+            items.append(AnisetteServerItem(name: displayName, address: normalizedAddress, isHidden: false))
+        }
+        saveLocalServers(items)
+        return items
+    }
+
+    @discardableResult
+    public func removeServer(address: String) -> [AnisetteServerItem] {
+        var items = loadLocalServers()
+        items.removeAll { $0.address.caseInsensitiveCompare(address) == .orderedSame }
+        if items.isEmpty {
+            items = Self.builtInDefaultServers
+        }
+        saveLocalServers(items)
+        return items
+    }
+
+    public func peekNextServer() -> AnisetteServerItem? {
+        let servers = loadLocalServers().filter { !$0.isHidden }
+        let pool = servers.isEmpty ? Self.builtInDefaultServers : servers
+        guard !pool.isEmpty else { return nil }
+
+        let currentURL = UserDefaults.standard.menuAnisetteURL
+        if let currentIndex = pool.firstIndex(where: { $0.address.caseInsensitiveCompare(currentURL) == .orderedSame }) {
+            let nextIndex = (currentIndex + 1) % pool.count
+            return pool[nextIndex]
+        }
+        return pool.first
+    }
+
+    @discardableResult
+    public func switchToNextServer() -> AnisetteServerItem? {
+        guard let next = peekNextServer() else { return nil }
+        UserDefaults.standard.menuAnisetteURL = next.address
+        UserDefaults.standard.useOnDeviceAnisette = false
+        UserDefaults.standard.synchronize()
+        AnisetteConfigManager.shared.anisetteAdiBlob = nil
+        debugLog("[AnisetteServersManager] Switched to next server '\(next.name)' (\(next.address)) -> reset adi.pb")
+        return next
+    }
+
+    // MARK: - Local Reset & Compatibility Stubs (Remote servers.json Removed)
 
     public var isOfflineMode: Bool {
-        get { storedOfflineMode }
-        set { storedOfflineMode = newValue }
+        get { false }
+        set { }
     }
 
     public var importedFileName: String? {
-        get { storedImportedFileName }
-        set { storedImportedFileName = newValue }
-    }
-
-    public func importFromFile(url: URL) throws -> [AnisetteServerItem] {
-        let isAccessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if isAccessing {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-
-        let data = try Data(contentsOf: url)
-        return try importFromData(data: data, filename: url.lastPathComponent)
-    }
-
-    public func importFromData(data: Data, filename: String) throws -> [AnisetteServerItem] {
-        var parsedServers: [Server] = []
-
-        let decoder = Foundation.JSONDecoder()
-        if let serversObj = try? decoder.decode(AnisetteServerData.self, from: data) {
-            parsedServers = serversObj.servers
-        } else if let serversArray = try? decoder.decode([Server].self, from: data) {
-            parsedServers = serversArray
-        } else if let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-            for dict in json {
-                if let name = dict["name"] as? String, let address = dict["address"] as? String {
-                    parsedServers.append(Server(name: name, address: address))
-                }
-            }
-        } else if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let list = json["servers"] as? [[String: Any]] {
-            for dict in list {
-                if let name = dict["name"] as? String, let address = dict["address"] as? String {
-                    parsedServers.append(Server(name: name, address: address))
-                }
-            }
-        } else {
-            throw NSError(domain: "AnisetteServersManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid JSON format in imported file."])
-        }
-
-        let importedItems = parsedServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
-        saveLocalServers(importedItems)
-        // Save raw imported file backup for Reset feature
-        try? data.write(to: rawImportedBackupFileURL, options: .atomic)
-        self.isOfflineMode = true
-        self.importedFileName = filename
-        return importedItems
-    }
-
-    public func exportCatalogData(unmodified: Bool = false) -> Data? {
-        let itemsToExport: [AnisetteServerItem]
-
-        if unmodified, isOfflineMode,
-           FileManager.default.fileExists(atPath: rawImportedBackupFileURL.path),
-           let data = try? Data(contentsOf: rawImportedBackupFileURL) {
-            let decoder = Foundation.JSONDecoder()
-            var parsedServers: [Server] = []
-            if let serversObj = try? decoder.decode(AnisetteServerData.self, from: data) {
-                parsedServers = serversObj.servers
-            } else if let serversArray = try? decoder.decode([Server].self, from: data) {
-                parsedServers = serversArray
-            } else if let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                for dict in json {
-                    if let name = dict["name"] as? String, let address = dict["address"] as? String {
-                        parsedServers.append(Server(name: name, address: address))
-                    }
-                }
-            } else if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let list = json["servers"] as? [[String: Any]] {
-                for dict in list {
-                    if let name = dict["name"] as? String, let address = dict["address"] as? String {
-                        parsedServers.append(Server(name: name, address: address))
-                    }
-                }
-            }
-            itemsToExport = parsedServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
-        } else {
-            itemsToExport = loadLocalServers().filter { !$0.isHidden }
-        }
-
-        let exportableServers = itemsToExport.map { Server(name: $0.name, address: $0.address) }
-        let catalog = AnisetteServerData(servers: exportableServers)
-
-        let encoder = Foundation.JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try? encoder.encode(catalog)
+        get { nil }
+        set { }
     }
 
     @discardableResult
     public func resetToOriginalState() async throws -> [AnisetteServerItem] {
-        if isOfflineMode {
-            guard FileManager.default.fileExists(atPath: rawImportedBackupFileURL.path),
-                  let data = try? Data(contentsOf: rawImportedBackupFileURL) else {
-                throw NSError(domain: "AnisetteServersManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "No raw imported backup found to reset."])
-            }
-
-            let decoder = Foundation.JSONDecoder()
-            var parsedServers: [Server] = []
-
-            if let serversObj = try? decoder.decode(AnisetteServerData.self, from: data) {
-                parsedServers = serversObj.servers
-            } else if let serversArray = try? decoder.decode([Server].self, from: data) {
-                parsedServers = serversArray
-            } else if let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                for dict in json {
-                    if let name = dict["name"] as? String, let address = dict["address"] as? String {
-                        parsedServers.append(Server(name: name, address: address))
-                    }
-                }
-            } else if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let list = json["servers"] as? [[String: Any]] {
-                for dict in list {
-                    if let name = dict["name"] as? String, let address = dict["address"] as? String {
-                        parsedServers.append(Server(name: name, address: address))
-                    }
-                }
-            }
-
-            let rawItems = parsedServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
-            saveLocalServers(rawItems)
-            return rawItems
-        } else {
-            inMemoryServersCache = nil
-            let sourceURL = UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList
-            let remoteServers = try await fetchRemoteServers(serverSource: sourceURL)
-            let rawItems = ensureBuiltInExtraServers(in: remoteServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) })
-            saveLocalServers(rawItems)
-            return rawItems
-        }
+        inMemoryServersCache = nil
+        UserDefaults.standard.menuAnisetteURL = AppConstants.Anisette.Servers.defaultServerURL
+        AnisetteConfigManager.shared.anisetteAdiBlob = nil
+        saveLocalServers(Self.builtInDefaultServers)
+        return Self.builtInDefaultServers
     }
-
-    public func clearOfflineFileMode() {
-        self.isOfflineMode = false
-        self.importedFileName = nil
-        try? FileManager.default.removeItem(at: rawImportedBackupFileURL)
-        UserDefaults.standard.menuAnisetteList = AnisetteServersManager.defaultSource
-    }
-
-    // MARK: - Remote Fetching & Public Internet Check
-
-    func fetchRemoteServers(serverSource: String) async throws -> [Server] {
-        var aniServers: [Server] = []
-
-        guard let url = URL(string: serverSource) else {
-            return aniServers
-        }
-
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
-            let statusName = HTTPURLResponse.localizedString(forStatusCode: statusCode).capitalized
-            debugLog("[AnisetteServersManager] Remote fetch failed for URL '\(serverSource)' | Status: HTTP \(statusCode) (\(statusName))")
-            throw NSError(domain: "AnisetteServersManager", code: statusCode, userInfo: [NSLocalizedDescriptionKey: "Request failed with HTTP status \(statusCode)."])
-        }
-
-        let decoder = Foundation.JSONDecoder()
-        if let serversObj = try? decoder.decode(AnisetteServerData.self, from: data) {
-            aniServers.append(contentsOf: serversObj.servers)
-        } else if let serversArray = try? decoder.decode([Server].self, from: data) {
-            aniServers.append(contentsOf: serversArray)
-        } else if let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-            for dict in json {
-                if let name = dict["name"] as? String, let address = dict["address"] as? String {
-                    aniServers.append(Server(name: name, address: address))
-                }
-            }
-        } else if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let list = json["servers"] as? [[String: Any]] {
-            for dict in list {
-                if let name = dict["name"] as? String, let address = dict["address"] as? String {
-                    aniServers.append(Server(name: name, address: address))
-                }
-            }
-        } else {
-            throw NSError(domain: "AnisetteServersManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid JSON format returned from '\(serverSource)'."])
-        }
-
-        return aniServers
-    }
-
-    public func isPublicInternetAvailable() async -> Bool {
-        let url = AppConstants.Anisette.Servers.connectivityCheckURL
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 3.0
-        request.httpMethod = "HEAD"
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            if let httpResp = response as? HTTPURLResponse, (200...399).contains(httpResp.statusCode) {
-                return true
-            }
-            return false
-        } catch {
-            return false
-        }
-    }
-
-    // MARK: - Smart Syncing
 
     @discardableResult
     public func syncWithRemote(sourceURLString: String? = nil, forceRemote: Bool = false) async throws -> [AnisetteServerItem] {
-        if isOfflineMode && !forceRemote {
-            debugLog("[AnisetteServersManager] Background remote sync skipped because user is in Offline File Mode.")
-            return loadLocalServers()
-        }
-
-        guard !isSyncing else {
-            debugLog("[AnisetteServersManager] Sync request ignored (sync operation is already in progress)")
-            return loadLocalServers()
-        }
-        isSyncing = true
-        defer { isSyncing = false }
-
-        let sourceURL = sourceURLString ?? (UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList)
-
-        let remoteServers = try await fetchRemoteServers(serverSource: sourceURL)
-        let localItems = loadLocalServers()
-
-        var mergedItems: [AnisetteServerItem] = []
-        var remainingRemote = remoteServers
-
-        // 1. Preserve local user preferences (ordering and hidden status) for existing servers
-        for local in localItems {
-            if let remoteIndex = remainingRemote.firstIndex(where: { $0.address == local.address }) {
-                let remote = remainingRemote.remove(at: remoteIndex)
-                var updated = local
-                updated.name = remote.name
-                mergedItems.append(updated)
-            }
-        }
-
-        // 2. Append newly added remote servers
-        for newRemote in remainingRemote {
-            mergedItems.append(AnisetteServerItem(name: newRemote.name, address: newRemote.address, isHidden: false))
-        }
-
-        mergedItems = ensureBuiltInExtraServers(in: mergedItems)
-        saveLocalServers(mergedItems)
-        return mergedItems
+        // Remote catalog fetching from servers.sidestore.io/servers.json is disabled by design.
+        return loadLocalServers()
     }
 
-    // MARK: - Triggered Syncs
-
-    /// Kicks off background sync on app boot if > 24 hours ago OR if previous sync failed/interrupted
     public func performDailySyncIfNeeded() async {
-        if isOfflineMode {
-            return
-        }
-
-        let lastSyncTime = lastDailySyncTimestamp
-        let lastSuccess = lastDailySyncWasSuccessful
-        let now = Date().timeIntervalSince1970
-
-        let twentyFourHours: TimeInterval = 24 * 60 * 60
-
-        if !lastSuccess || (now - lastSyncTime >= twentyFourHours) {
-            do {
-                try await syncWithRemote()
-                lastDailySyncTimestamp = now
-                lastDailySyncWasSuccessful = true
-                debugLog("[AnisetteServersManager] Daily boot sync completed successfully")
-            } catch {
-                lastDailySyncWasSuccessful = false
-                debugLog("[AnisetteServersManager] Daily boot sync failed for URL '\(UserDefaults.standard.menuAnisetteList)': \(error.localizedDescription)")
-            }
-        }
+        // No-op: local curated server list is used instead of remote servers.json.
     }
 
-    /// Triggered when FetchAnisetteDataOperation encounters no working server.
-    /// Rate-limited to once per 15 minutes and ignores duplicate requests while syncing.
     public func syncOnFailureIfNeeded() async {
-        if isOfflineMode {
-            return
-        }
-
-        guard !isSyncing else {
-            debugLog("[AnisetteServersManager] Failure-triggered sync skipped (sync operation is already in progress)")
-            return
-        }
-
-        let lastFailureTime = lastFailureSyncTimestamp
-        let now = Date().timeIntervalSince1970
-        let fifteenMinutes: TimeInterval = 15 * 60
-
-        guard (now - lastFailureTime >= fifteenMinutes) else {
-            debugLog("[AnisetteServersManager] Failure-triggered sync skipped (rate limited to once per 15 mins)")
-            return
-        }
-
-        lastFailureSyncTimestamp = now
-        do {
-            try await syncWithRemote()
-            debugLog("[AnisetteServersManager] Failure-triggered background sync completed")
-        } catch {
-            debugLog("[AnisetteServersManager] Failure-triggered background sync failed for URL '\(UserDefaults.standard.menuAnisetteList)': \(error.localizedDescription)")
-        }
-    }
-}
-
-// MARK: - Private AnisetteServersManager Domain Persistence Extension
-
-private extension AnisetteServersManager {
-    var storedOfflineMode: Bool {
-        get { UserDefaults.standard.bool(forKey: isOfflineModeKey) }
-        set { UserDefaults.standard.set(newValue, forKey: isOfflineModeKey) }
-    }
-    
-    var storedImportedFileName: String? {
-        get { UserDefaults.standard.string(forKey: importedFileNameKey) }
-        set { UserDefaults.standard.set(newValue, forKey: importedFileNameKey) }
-    }
-    
-    var lastDailySyncTimestamp: Double {
-        get { UserDefaults.standard.double(forKey: lastDailySyncKey) }
-        set { UserDefaults.standard.set(newValue, forKey: lastDailySyncKey) }
-    }
-    
-    var lastDailySyncWasSuccessful: Bool {
-        get { UserDefaults.standard.bool(forKey: lastDailySyncSuccessKey) }
-        set { UserDefaults.standard.set(newValue, forKey: lastDailySyncSuccessKey) }
-    }
-    
-    var lastFailureSyncTimestamp: Double {
-        get { UserDefaults.standard.double(forKey: lastFailureSyncKey) }
-        set { UserDefaults.standard.set(newValue, forKey: lastFailureSyncKey) }
+        // No-op: local curated server list is used instead of remote servers.json.
     }
 }

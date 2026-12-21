@@ -31,17 +31,9 @@ final class AuthenticationViewController: UIViewController
     {
         super.viewDidLoad()
         
-        // fetch anisette servers asap when loading Auth Screen (if list is empty)
+        // Ensure local curated Anisette server list is initialized
         Task {
-            if await AnisetteServersManager.shared.getActiveServerURLs().isEmpty {
-                let sourceURL = UserDefaults.standard.menuAnisetteList
-                do {
-                    _ = try await AnisetteServersManager.shared.syncWithRemote(sourceURLString: sourceURL, forceRemote: true)
-                    debugLog("AuthenticationViewController: Server list refresh request completed for sourceURL: \(sourceURL)")
-                } catch {
-                    debugLog("AuthenticationViewController: Server list refresh request Failed for sourceURL: \(sourceURL) Error: \(error)")
-                }
-            }
+            _ = await AnisetteServersManager.shared.loadLocalServers()
         }
         
         self.signInButton.activityIndicatorView.style = .medium
@@ -182,16 +174,52 @@ private extension AuthenticationViewController
 
             case .failure(let error as NSError):
                 debugLog("AuthenticationViewController: Authentication failed with error: \(error)")
-                DispatchQueue.main.async {
-                    let error = error.withLocalizedTitle(NSLocalizedString("Failed to Sign In", comment: ""))
-                    let toastView = ToastView(error: error)
-                    toastView.show(in: self)
-                    toastView.backgroundColor = .white
-                    toastView.textLabel.textColor = .altPrimary
-                    toastView.detailTextLabel.textColor = .altPrimary
-                    self.toastView = toastView
-                    
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
                     self.signInButton.isIndicatingActivity = false
+
+                    let nextServer = await AnisetteServersManager.shared.peekNextServer()
+                    if let nextServer = nextServer, self.viewIfLoaded?.window != nil {
+                        let alert = UIAlertController(
+                            title: "Đăng nhập không thành công",
+                            message: "\(error.localizedDescription)\n\nBạn có muốn đổi sang máy chủ Anisette tiếp theo (\(nextServer.name)), Reset adi.pb và tự động thử lại không?",
+                            preferredStyle: .alert
+                        )
+
+                        alert.addAction(UIAlertAction(title: "Đổi máy chủ & Thử lại", style: .default) { [weak self] _ in
+                            guard let self = self else { return }
+                            self.signInButton.isIndicatingActivity = true
+                            Task { @MainActor [weak self] in
+                                guard let self = self else { return }
+                                if let switched = await AnisetteServersManager.shared.switchToNextServer() {
+                                    _ = try? await AnisetteConfigManager.shared.syncFromServerAndApplyClientConfig(serverURLString: switched.address)
+                                    let toastView = ToastView(
+                                        text: "Đã đổi sang \(switched.name)",
+                                        detailText: "Đã Reset adi.pb & đồng bộ cấu hình, đang thử lại..."
+                                    )
+                                    toastView.show(in: self)
+                                    toastView.backgroundColor = .white
+                                    toastView.textLabel.textColor = .altPrimary
+                                    toastView.detailTextLabel.textColor = .altPrimary
+                                    self.toastView = toastView
+                                }
+                                self.authenticate()
+                            }
+                        })
+
+                        alert.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+
+                        let presenter = self.presentedViewController ?? self
+                        presenter.present(alert, animated: true)
+                    } else {
+                        let titledError = error.withLocalizedTitle(NSLocalizedString("Failed to Sign In", comment: ""))
+                        let toastView = ToastView(error: titledError)
+                        toastView.show(in: self)
+                        toastView.backgroundColor = .white
+                        toastView.textLabel.textColor = .altPrimary
+                        toastView.detailTextLabel.textColor = .altPrimary
+                        self.toastView = toastView
+                    }
                 }
                 
             case .success((let account, let session)):
