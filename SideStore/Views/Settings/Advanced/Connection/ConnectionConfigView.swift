@@ -57,6 +57,7 @@ struct AnimatedCheckmarkView: View {
 struct ConnectionConfigView: View {
     @Environment(\.presentationMode) var presentationMode
     @ObservedObject private var config = ConnectionConfig.shared
+    @State private var draftUseDirectConnection: Bool = ConnectionConfig.shared.useDirectConnection
     @State private var draftUseLocalVPN: Bool = ConnectionConfig.shared.useLocalVPN
     @State private var draftOverrideTunnelPeerIp: String = ConnectionConfig.shared.overrideTunnelPeerIp
     @State private var draftRemoteServerIp: String = ConnectionConfig.shared.remoteServerIp
@@ -73,34 +74,22 @@ struct ConnectionConfigView: View {
         ZStack {
             List {
                 Section {
-                    Toggle("Use Local VPN", isOn: $draftUseLocalVPN)
-                }
-
-                if draftUseLocalVPN {
-                    Section(header: Text("Auto Discovered from network")) {
-                        Group {
-                            networkConfigRow(label: "Tunnel IP", text: Binding<String?>(get: { config.formattedTunnelIface }, set: { _ in }), editable: false)
-                            networkConfigRow(label: "Device IP", text: Binding<String?>(get: { config.formattedTunnelPeer }, set: { _ in }), editable: false)
-                            if minimuxer.gateway.pairingFileType == .rppairing {
-                                networkConfigRow(label: "RemotePair Port", text: Binding<String?>(get: { String(remotePairingPortCache) }, set: { _ in }), editable: false)
-                            }
-                            if config.overrideTunnelPeerIp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                let hasDiscoveredPeer = config.tunnelPeerIp != nil && !config.tunnelPeerIp!.isEmpty
-                                networkConfigRow(
-                                    label: "Reachable",
-                                    text: Binding<String?>(get: { hasDiscoveredPeer ? config.tunnelPeerActive.rawValue : "N/A" }, set: { _ in }),
-                                    editable: false,
-                                    textColor: hasDiscoveredPeer ? (config.tunnelPeerActive == .yes ? .green : .red) : .gray
-                                )
+                    Toggle("Kết nối trực tiếp không VPN", isOn: $draftUseDirectConnection)
+                        .onChange(of: draftUseDirectConnection) { enabled in
+                            if enabled {
+                                Task { await config.refreshDirectConnectionStatus() }
                             }
                         }
-                    }
-                    
+                } footer: {
+                    Text("Gia hạn qua Điểm truy cập cá nhân trên dữ liệu di động hoặc Wi-Fi, không cần LocalDevVPN. Tắt công tắc này để quay về VPN như cũ.")
+                }
+
+                if draftUseDirectConnection {
                     Section {
                         networkConfigRow(
-                            label: "Device IP",
-                            text: Binding<String?>(get: { draftOverrideTunnelPeerIp }, set: { draftOverrideTunnelPeerIp = $0 ?? "" }),
-                            editable: true
+                            label: "IP trực tiếp",
+                            text: Binding<String?>(get: { config.directConnectionIp }, set: { _ in }),
+                            editable: false
                         )
                         if minimuxer.gateway.pairingFileType == .rppairing {
                             networkConfigRow(
@@ -110,83 +99,139 @@ struct ConnectionConfigView: View {
                                 isPort: true
                             )
                         }
-                        if !config.overrideTunnelPeerIp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            networkConfigRow(
-                                label: "Active",
-                                text: Binding<String?>(get: { config.overrideTunnelPeerActive.rawValue }, set: { _ in }),
-                                editable: false,
-                                textColor: config.overrideTunnelPeerActive == .yes ? .green : .red
-                            )
-                        }
+                        let hasDirectIp = config.directConnectionIp != nil && !(config.directConnectionIp?.isEmpty ?? true)
+                        networkConfigRow(
+                            label: "Truy cập được",
+                            text: Binding<String?>(
+                                get: { hasDirectIp ? (config.directConnectionReachable ? "Có" : "Không") : "N/A" },
+                                set: { _ in }
+                            ),
+                            editable: false,
+                            textColor: hasDirectIp ? (config.directConnectionReachable ? .green : .red) : .gray
+                        )
                     } header: {
-                        Text("User Configuration")
+                        Text("KẾT NỐI TRỰC TIẾP")
                     } footer: {
-                        HStack(alignment: .top, spacing: 0) {
-                            Text("Note: ")
-                            Text("'Device IP' and 'RemotePair Port' are optional and if specified should match exactly as in the target VPN's config or Leave empty to prefer auto-discovery/default port \(String(AppConstants.Minimuxer.remotePairingPort)).")
-                        }
+                        Text("Bật Điểm truy cập cá nhân (sim phải hỗ trợ) hoặc Wi-Fi, tắt LocalDevVPN, rồi bấm Xác nhận. Dữ liệu di động không bật điểm truy cập sẽ không kết nối được. Nếu hiện N/A hoặc Không, hãy tắt rồi bật lại Điểm truy cập cá nhân, vì nó tự ngắt khi không có thiết bị kết nối.")
                     }
                 } else {
                     Section {
-                        networkConfigRow(
-                            label: "Device IP",
-                            text: Binding<String?>(get: { draftRemoteServerIp }, set: { draftRemoteServerIp = $0 ?? "" }),
-                            editable: true
-                        )
-                        if minimuxer.gateway.pairingFileType == .rppairing {
+                        Toggle("Use Local VPN", isOn: $draftUseLocalVPN)
+                    }
+
+                    if draftUseLocalVPN {
+                        Section(header: Text("Auto Discovered from network")) {
+                            Group {
+                                networkConfigRow(label: "Tunnel IP", text: Binding<String?>(get: { config.formattedTunnelIface }, set: { _ in }), editable: false)
+                                networkConfigRow(label: "Device IP", text: Binding<String?>(get: { config.formattedTunnelPeer }, set: { _ in }), editable: false)
+                                if minimuxer.gateway.pairingFileType == .rppairing {
+                                    networkConfigRow(label: "RemotePair Port", text: Binding<String?>(get: { String(remotePairingPortCache) }, set: { _ in }), editable: false)
+                                }
+                                if config.overrideTunnelPeerIp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    let hasDiscoveredPeer = config.tunnelPeerIp != nil && !config.tunnelPeerIp!.isEmpty
+                                    networkConfigRow(
+                                        label: "Reachable",
+                                        text: Binding<String?>(get: { hasDiscoveredPeer ? config.tunnelPeerActive.rawValue : "N/A" }, set: { _ in }),
+                                        editable: false,
+                                        textColor: hasDiscoveredPeer ? (config.tunnelPeerActive == .yes ? .green : .red) : .gray
+                                    )
+                                }
+                            }
+                        }
+                        
+                        Section {
                             networkConfigRow(
-                                label: "RemotePair Port",
-                                text: Binding<String?>(get: { draftRemotePairingPortOverride }, set: { draftRemotePairingPortOverride = $0 ?? "" }),
+                                label: "Device IP",
+                                text: Binding<String?>(get: { draftOverrideTunnelPeerIp }, set: { draftOverrideTunnelPeerIp = $0 ?? "" }),
+                                editable: true
+                            )
+                            if minimuxer.gateway.pairingFileType == .rppairing {
+                                networkConfigRow(
+                                    label: "RemotePair Port",
+                                    text: Binding<String?>(get: { draftRemotePairingPortOverride }, set: { draftRemotePairingPortOverride = $0 ?? "" }),
+                                    editable: true,
+                                    isPort: true
+                                )
+                            }
+                            if !config.overrideTunnelPeerIp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                networkConfigRow(
+                                    label: "Active",
+                                    text: Binding<String?>(get: { config.overrideTunnelPeerActive.rawValue }, set: { _ in }),
+                                    editable: false,
+                                    textColor: config.overrideTunnelPeerActive == .yes ? .green : .red
+                                )
+                            }
+                        } header: {
+                            Text("User Configuration")
+                        } footer: {
+                            HStack(alignment: .top, spacing: 0) {
+                                Text("Note: ")
+                                Text("'Device IP' and 'RemotePair Port' are optional and if specified should match exactly as in the target VPN's config or Leave empty to prefer auto-discovery/default port \(String(AppConstants.Minimuxer.remotePairingPort)).")
+                            }
+                        }
+                    } else {
+                        Section {
+                            networkConfigRow(
+                                label: "Device IP",
+                                text: Binding<String?>(get: { draftRemoteServerIp }, set: { draftRemoteServerIp = $0 ?? "" }),
+                                editable: true
+                            )
+                            if minimuxer.gateway.pairingFileType == .rppairing {
+                                networkConfigRow(
+                                    label: "RemotePair Port",
+                                    text: Binding<String?>(get: { draftRemotePairingPortOverride }, set: { draftRemotePairingPortOverride = $0 ?? "" }),
+                                    editable: true,
+                                    isPort: true
+                                )
+                            }
+                            networkConfigRow(
+                                label: "Reachable",
+                                text: Binding<String?>(get: { config.remoteActive.rawValue }, set: { _ in }),
+                                editable: false,
+                                textColor: config.remoteActive == .yes ? .green : .red
+                            )
+                        } header: {
+                            Text("Remote Endpoint")
+                        } footer: {
+                            HStack(alignment: .top, spacing: 0) {
+                                Text("Note: ")
+                                Text("'Device IP' is mandatory. 'RemotePair Port' is optional (prefers auto-discovery or default \(String(AppConstants.Minimuxer.remotePairingPort)).")
+                            }
+                        }
+                    }
+
+                    if UserDefaults.standard.enableEMPforWireguard || UserDefaults.standard.alwaysShowWireGuardConfig {
+                        Section {
+                            networkConfigRow(
+                                label: "Bind Host / IP",
+                                text: Binding<String?>(get: { draftWireGuardServerHost }, set: { draftWireGuardServerHost = $0 ?? "" }),
+                                editable: true
+                            )
+                            networkConfigRow(
+                                label: "Bind Port",
+                                text: Binding<String?>(get: { draftWireGuardServerPort }, set: { draftWireGuardServerPort = $0 ?? "" }),
                                 editable: true,
                                 isPort: true
                             )
+                        } header: {
+                            Text("WireGuard Server Parameters")
+                        } footer: {
+                            Text("Configures the local UDP loopback host and port bound by EMProxy.")
                         }
-                        networkConfigRow(
-                            label: "Reachable",
-                            text: Binding<String?>(get: { config.remoteActive.rawValue }, set: { _ in }),
-                            editable: false,
-                            textColor: config.remoteActive == .yes ? .green : .red
-                        )
-                    } header: {
-                        Text("Remote Endpoint")
-                    } footer: {
-                        HStack(alignment: .top, spacing: 0) {
-                            Text("Note: ")
-                            Text("'Device IP' is mandatory. 'RemotePair Port' is optional (prefers auto-discovery or default \(String(AppConstants.Minimuxer.remotePairingPort)).")
-                        }
-                    }
-                }
-
-                if UserDefaults.standard.enableEMPforWireguard || UserDefaults.standard.alwaysShowWireGuardConfig {
-                    Section {
-                        networkConfigRow(
-                            label: "Bind Host / IP",
-                            text: Binding<String?>(get: { draftWireGuardServerHost }, set: { draftWireGuardServerHost = $0 ?? "" }),
-                            editable: true
-                        )
-                        networkConfigRow(
-                            label: "Bind Port",
-                            text: Binding<String?>(get: { draftWireGuardServerPort }, set: { draftWireGuardServerPort = $0 ?? "" }),
-                            editable: true,
-                            isPort: true
-                        )
-                    } header: {
-                        Text("WireGuard Server Parameters")
-                    } footer: {
-                        Text("Configures the local UDP loopback host and port bound by EMProxy.")
                     }
                 }
             }
-            .navigationTitle("Connection Config")
+            .navigationTitle("Cấu hình kết nối")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    SButton("Confirm") {
+                    SButton("Xác nhận") {
                         Task { await commitChanges() }
                     }
                 }
             }
             .disabled(showConfirmDialog)
             .onAppear {
+                draftUseDirectConnection = config.useDirectConnection
                 draftUseLocalVPN = config.useLocalVPN
                 draftOverrideTunnelPeerIp = config.overrideTunnelPeerIp
                 draftRemoteServerIp = config.remoteServerIp
@@ -196,6 +241,7 @@ struct ConnectionConfigView: View {
                 draftWireGuardServerPort = String(config.wireguardServerPort)
                 alwaysShowWireGuardConfig = UserDefaults.standard.alwaysShowWireGuardConfig
                 acceptIPv6ConnectionConfig = UserDefaults.standard.acceptIPv6ConnectionConfig
+                Task { await config.refreshDirectConnectionStatus() }
             }
             .alert("Invalid Configuration", isPresented: $showValidationErrorAlert) {
                 SwiftUI.Button("OK", role: .cancel) {}
@@ -268,27 +314,46 @@ struct ConnectionConfigView: View {
     private func validateInputs() -> String? {
         let acceptIPv6 = UserDefaults.standard.acceptIPv6ConnectionConfig
 
-        if draftUseLocalVPN {
-            let overridePeer = draftOverrideTunnelPeerIp.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !overridePeer.isEmpty && isIPv6Address(overridePeer) {
-                guard acceptIPv6 else {
-                    return "IPv6 addresses are not supported for Device IP unless 'Accept IPv6 Config' is enabled in Developer Options."
+        if !draftUseDirectConnection {
+            if draftUseLocalVPN {
+                let overridePeer = draftOverrideTunnelPeerIp.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !overridePeer.isEmpty && isIPv6Address(overridePeer) {
+                    guard acceptIPv6 else {
+                        return "IPv6 addresses are not supported for Device IP unless 'Accept IPv6 Config' is enabled in Developer Options."
+                    }
+                    guard isValidIPv6Address(overridePeer) else {
+                        return "Invalid IPv6 address for Device IP."
+                    }
                 }
-                guard isValidIPv6Address(overridePeer) else {
-                    return "Invalid IPv6 address for Device IP."
+            } else {
+                let remoteIp = draftRemoteServerIp.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !remoteIp.isEmpty else {
+                    return "Device IP is mandatory for Remote Endpoint mode."
+                }
+                if isIPv6Address(remoteIp) {
+                    guard acceptIPv6 else {
+                        return "IPv6 addresses are not supported for Device IP unless 'Accept IPv6 Config' is enabled in Developer Options."
+                    }
+                    guard isValidIPv6Address(remoteIp) else {
+                        return "Invalid IPv6 address for Device IP."
+                    }
                 }
             }
-        } else {
-            let remoteIp = draftRemoteServerIp.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !remoteIp.isEmpty else {
-                return "Device IP is mandatory for Remote Endpoint mode."
-            }
-            if isIPv6Address(remoteIp) {
-                guard acceptIPv6 else {
-                    return "IPv6 addresses are not supported for Device IP unless 'Accept IPv6 Config' is enabled in Developer Options."
+            if UserDefaults.standard.enableEMPforWireguard || UserDefaults.standard.alwaysShowWireGuardConfig {
+                let host = draftWireGuardServerHost.trimmingCharacters(in: .whitespaces)
+                guard !host.isEmpty else {
+                    return "Bind Host / IP cannot be empty."
                 }
-                guard isValidIPv6Address(remoteIp) else {
-                    return "Invalid IPv6 address for Device IP."
+                if isIPv6Address(host) {
+                    guard acceptIPv6 else {
+                        return "IPv6 addresses are not supported for Bind Host / IP unless 'Accept IPv6 Config' is enabled in Developer Options."
+                    }
+                    guard isValidIPv6Address(host) else {
+                        return "Invalid IPv6 address for Bind Host / IP."
+                    }
+                }
+                guard let port = UInt16(draftWireGuardServerPort), port > 0 else {
+                    return "Bind Port must be a valid number between 1 and 65535."
                 }
             }
         }
@@ -300,23 +365,6 @@ struct ConnectionConfigView: View {
                 }
             }
         }
-        if UserDefaults.standard.enableEMPforWireguard || UserDefaults.standard.alwaysShowWireGuardConfig {
-            let host = draftWireGuardServerHost.trimmingCharacters(in: .whitespaces)
-            guard !host.isEmpty else {
-                return "Bind Host / IP cannot be empty."
-            }
-            if isIPv6Address(host) {
-                guard acceptIPv6 else {
-                    return "IPv6 addresses are not supported for Bind Host / IP unless 'Accept IPv6 Config' is enabled in Developer Options."
-                }
-                guard isValidIPv6Address(host) else {
-                    return "Invalid IPv6 address for Bind Host / IP."
-                }
-            }
-            guard let port = UInt16(draftWireGuardServerPort), port > 0 else {
-                return "Bind Port must be a valid number between 1 and 65535."
-            }
-        }
         return nil
     }
 
@@ -326,11 +374,18 @@ struct ConnectionConfigView: View {
             self.showValidationErrorAlert = true
             return
         }
-        config.useLocalVPN = draftUseLocalVPN
-        config.overrideTunnelPeerIp = draftOverrideTunnelPeerIp
-        config.remoteServerIp = draftRemoteServerIp
-        config.wireguardServerHost = draftWireGuardServerHost.trimmingCharacters(in: .whitespaces)
-        config.wireguardServerPort = UInt16(draftWireGuardServerPort)!
+        config.useDirectConnection = draftUseDirectConnection
+        if !draftUseDirectConnection {
+            config.useLocalVPN = draftUseLocalVPN
+            config.overrideTunnelPeerIp = draftOverrideTunnelPeerIp
+            config.remoteServerIp = draftRemoteServerIp
+            config.wireguardServerHost = draftWireGuardServerHost.trimmingCharacters(in: .whitespaces)
+            if let wgPort = UInt16(draftWireGuardServerPort) {
+                config.wireguardServerPort = wgPort
+            }
+        } else {
+            await config.refreshDirectConnectionStatus()
+        }
         if minimuxer.gateway.pairingFileType == .rppairing {
             let portStr = draftRemotePairingPortOverride.trimmingCharacters(in: .whitespacesAndNewlines)
             if let port = Int(portStr), port > 0 && port <= 65535 {
@@ -342,6 +397,10 @@ struct ConnectionConfigView: View {
             try? await fetchUDID(forceLive: true)
         }
         await bindConnectionConfig()
+        await minimuxer.network.refreshEndpoint()
+        if draftUseDirectConnection {
+            await config.refreshDirectConnectionStatus()
+        }
         showConfirmDialog = true
     }
     

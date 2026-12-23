@@ -36,8 +36,8 @@ enum AnisetteProvider {
         let headers = await AnisetteConfigManager.shared.makeRequestHeaders()
 
         let (anisetteData, newAdiBlob) = try await provider.fetchAnisetteDataWithFailover(
-            servers: [servers[startIndex]],
-            startIndex: 0,
+            servers: UserDefaults.standard.disableAnisetteRotation ? [servers[startIndex]] : servers,
+            startIndex: startIndex,
             identifier: identifier,
             existingAdiBlob: existingBlob,
             headers: headers,

@@ -279,63 +279,6 @@ public actor AnisetteConfigManager {
         try? FileManager.default.removeItem(at: configFileURL)
     }
     
-
-    @discardableResult
-    public func syncFromServerAndApplyClientConfig(serverURLString: String? = nil) async throws -> (clientInfo: String, userAgent: String) {
-        let activeServer = (serverURLString ?? UserDefaults.standard.menuAnisetteURL).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !activeServer.isEmpty, let baseURL = URL(string: activeServer) else {
-            throw NSError(domain: "AnisetteConfigManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "No active Anisette server URL configured."])
-        }
-
-        let clientInfoURL = baseURL.appendingPathComponent("v3").appendingPathComponent("client_info")
-        var request = URLRequest(url: clientInfoURL)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 10
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
-            throw NSError(domain: "AnisetteConfigManager", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "Remote server sync failed with HTTP \(httpResponse.statusCode)."])
-        }
-
-        guard let rawObject = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "AnisetteConfigManager", code: -2, userInfo: [NSLocalizedDescriptionKey: "Server response is not a valid JSON object."])
-        }
-
-        var stringHeaders: [String: String] = [:]
-        for (key, value) in rawObject {
-            if let str = value as? String {
-                stringHeaders[key] = str
-            }
-        }
-
-        guard !stringHeaders.isEmpty else {
-            throw NSError(domain: "AnisetteConfigManager", code: -3, userInfo: [NSLocalizedDescriptionKey: "Server returned empty client configuration."])
-        }
-
-        saveServerHeaders(stringHeaders)
-
-        func value(forKeys keys: [String]) -> String? {
-            for key in keys {
-                if let val = stringHeaders[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !val.isEmpty {
-                    return val
-                }
-            }
-            return nil
-        }
-
-        var config = loadConfig()
-        if let newClientInfo = value(forKeys: ["client_info", "clientInfo", "X-Mme-Client-Info"]) {
-            config.clientInfo = Self.sanitizeClientInfo(newClientInfo)
-        }
-        if let newUserAgent = value(forKeys: ["user_agent", "userAgent", "User-Agent"]) {
-            config.userAgent = newUserAgent
-        }
-
-        saveConfig(config)
-        debugLog("[AnisetteConfigManager] Synced & applied client config from \(activeServer): clientInfo=\(config.clientInfo), userAgent=\(config.userAgent)")
-        return (config.clientInfo, config.userAgent)
-    }
-
     public nonisolated func hasConfigFile() -> Bool {
         return FileManager.default.fileExists(atPath: configFileURL.path)
     }

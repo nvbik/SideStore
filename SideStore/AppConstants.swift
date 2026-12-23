@@ -68,9 +68,15 @@ public enum AppConstants {
         public static let defaultODAMetadataURL       = URL(string: "https://zzz.haus/oda.json")!
         public static var defaultODAMetadataURLString: String { defaultODAMetadataURL.absoluteString }
 
-        // Custom default Client Info & User Agent
-        public static let defaultClientInfo: String   = "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-        public static let defaultUserAgent: String    = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
+        // Proxied from upstream SideSign, normalized to avoid Apple GSA HTTP 503 on `<macOS;` or legacy Xcode tokens
+        public static let defaultClientInfo: String   = {
+            let upstream = Constants.Anisette.defaultClientInfo
+            if upstream.contains("com.apple.dt.Xcode") {
+                return "<MacBookPro13,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+            }
+            return upstream.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;", options: [.caseInsensitive])
+        }()
+        public static let defaultUserAgent            = Constants.Anisette.defaultUserAgent
 
         public enum URLs {
             public static let grandSlamLookup = Constants.Anisette.URLs.grandSlamLookup
@@ -96,7 +102,7 @@ public enum AppConstants {
 
         public enum Servers {
             public static let defaultSource        = "https://servers.sidestore.io/servers.json"
-            public static let defaultServerURL     = "https://new.ani.sidestore.io"
+            public static let defaultServerURL     = "https://mac-ani.jkcoxson.com"
             public static let connectivityCheckURL = URL(string: "https://www.apple.com/library/test/success.html")!
         }
 

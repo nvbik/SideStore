@@ -168,11 +168,28 @@ func bindConnectionConfig() async {
         setTunnelPeerSubnetMask: { value in Task { @MainActor in config.tunnelPeerSubnetMask = value } },
         setTunnelPeerReachable: { value in Task { @MainActor in config.tunnelPeerReachable = value } },
         setTunnelIfaceSubnetMask: { value in Task { @MainActor in config.tunnelIfaceSubnetMask = value } },
-        getRemoteServerIp: { config.remoteServerIp },
-        setRemoteReachable: { value in Task { @MainActor in config.remoteReachable = value } },
+        getRemoteServerIp: {
+            if UserDefaults.standard.useDirectConnection {
+                return config.effectiveRemoteServerIp
+            }
+            return config.remoteServerIp
+        },
+        setRemoteReachable: { value in
+            Task { @MainActor in
+                config.remoteReachable = value
+                if config.useDirectConnection {
+                    config.directConnectionReachable = value
+                }
+            }
+        },
         getOverrideTunnelPeerIp: { config.overrideTunnelPeerIp },
         setOverrideTunnelPeerReachable: { value in Task { @MainActor in config.overrideTunnelPeerReachable = value } },
-        getConnectionMode: { config.useLocalVPN ? .localVPN : .remoteServer },
+        getConnectionMode: {
+            if UserDefaults.standard.useDirectConnection {
+                return .remoteServer
+            }
+            return config.useLocalVPN ? .localVPN : .remoteServer
+        },
         resolveServicePort: { failed in
             guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled else {
                 return failed
@@ -193,6 +210,10 @@ func bindConnectionConfig() async {
         }
     )
     await minimuxer.core.bindConnectionConfig(configBinding)
+    config.startObservingDirectConnectionNetworkChanges()
+    if UserDefaults.standard.useDirectConnection {
+        Task { await config.refreshDirectConnectionStatus() }
+    }
 }
 
 func getDeviceConnectionMode() async -> DeviceConnectionMode {
@@ -200,7 +221,14 @@ func getDeviceConnectionMode() async -> DeviceConnectionMode {
 }
 
 public func isMinimuxerReady() async -> Result<Bool, MinimuxerError> {
-    let skipNetworkCheck = CellularRefreshManager.shared.isEnabled || CellularRefreshManager.shared.isShortcutCellularBypassActive
+    let isDirect = UserDefaults.standard.useDirectConnection
+    if isDirect {
+        await ConnectionConfig.shared.refreshDirectConnectionStatus()
+        await minimuxer.network.refreshEndpoint()
+    }
+    let skipNetworkCheck = isDirect
+        || CellularRefreshManager.shared.isEnabled
+        || CellularRefreshManager.shared.isShortcutCellularBypassActive
     return await minimuxer.core.isReady(withNetworkCheck: !skipNetworkCheck)
 }
 
@@ -208,12 +236,13 @@ public func ensureMinimuxerReady() async throws {
     if CellularRefreshManager.shared.isStagingProfilesForShortcut {
         return
     }
-    if CellularRefreshManager.shared.isEnabled && UserDefaults.standard.enableEMPforWireguard {
+    let isDirect = UserDefaults.standard.useDirectConnection
+    if !isDirect && CellularRefreshManager.shared.isEnabled && UserDefaults.standard.enableEMPforWireguard {
         throw OperationError.invalidVPN(
             reason: "WireGuard VPN is not supported with Cellular Refresh because iOS pauses the WireGuard tunnel when cellular data is toggled off."
         )
     }
-    if !CellularRefreshManager.shared.isEnabled {
+    if isDirect || !CellularRefreshManager.shared.isEnabled {
         try await withRemotePairingRetry {
             if case .failure(let error) = await isMinimuxerReady() {
                 throw error.asOperationError
