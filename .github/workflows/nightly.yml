@@ -2,7 +2,7 @@ name: Nightly SideStore Build
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, main]
     paths-ignore:
       - '**.md'
       - 'LICENSE'
@@ -229,9 +229,13 @@ jobs:
         if: steps.build_gate.outputs.should_skip != 'true'
         run: |
           python3 scripts/ci/workflow.py dump-project-settings
-          PRODUCT_NAME=$(python3 scripts/ci/workflow.py read-product-name)
-          BUNDLE_ID=$(python3 scripts/ci/workflow.py read-bundle-id)
+          PRODUCT_NAME=$(python3 scripts/ci/workflow.py read-product-name || echo "SideStore")
+          BUNDLE_ID=$(python3 scripts/ci/workflow.py read-bundle-id || echo "com.SideStore.SideStore")
+          [ -z "$BUNDLE_ID" ] && BUNDLE_ID="com.SideStore.SideStore"
           IPA_NAME="$PRODUCT_NAME.ipa"
+          if [ ! -f "$IPA_NAME" ]; then
+            IPA_NAME="SideStore.ipa"
+          fi
 
           python3 scripts/ci/workflow.py generate-metadata \
             "$CHANNEL" \

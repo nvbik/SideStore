@@ -77,7 +77,7 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
         }
 
         guard UserDefaults.standard.isExpirationNotificationsEnabled else {
-            debugLog("[ScheduleExpirationWarningNotificationOperation] Expiration notifications disabled; cleared all pending alerts.")
+            Self.debugLog("[ScheduleExpirationWarningNotificationOperation] Expiration notifications disabled; cleared all pending alerts.")
             return
         }
 
@@ -190,7 +190,7 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
             do {
                 try await center.add(request)
             } catch {
-                debugLog("[ScheduleExpirationWarningNotificationOperation] Failed to schedule notification '\(entry.id)': \(error)")
+                Self.debugLog("[ScheduleExpirationWarningNotificationOperation] Failed to schedule notification '\(entry.id)': \(error)")
             }
         }
     }

@@ -417,9 +417,15 @@ def upload_release(release_name, release_tag, commit_sha, repo, upstream_tag_rec
     prerelease_flag = "--prerelease" if prerelease else ""
     latest_flag = "--latest=true" if latest else ""
 
+    # Move/create the git tag to commit_sha first so the release always points to this build
+    run(f'git tag -f "{release_tag}" "{commit_sha}"')
+    run(f'git push origin "refs/tags/{release_tag}" --force')
+
+    repo_flag = f'--repo "{repo}"' if repo and repo.strip() else ""
+
     # create release if it doesn't exist
     exists = subprocess.call(
-        f'gh release view "{release_tag}"',
+        f'gh release view "{release_tag}" {repo_flag}',
         shell=True,
         cwd=ROOT,
         stdout=subprocess.DEVNULL,
@@ -428,27 +434,32 @@ def upload_release(release_name, release_tag, commit_sha, repo, upstream_tag_rec
 
     if exists:
         run(
-            f'gh release edit "{release_tag}" '
+            f'gh release edit "{release_tag}" {repo_flag} '
+            f'--target "{commit_sha}" '
             f'--title "{release_name}" '
             f'--notes-file "{body_file}" '
             f'{draft_flag} {prerelease_flag} {latest_flag}'
         )
     else:
         run(
-            f'gh release create "{release_tag}" '
+            f'gh release create "{release_tag}" {repo_flag} '
+            f'--target "{commit_sha}" '
             f'--title "{release_name}" '
             f'--notes-file "{body_file}" '
             f'{draft_flag} {prerelease_flag} {latest_flag}'
         )
 
+    assets = ["SideStore.ipa"]
+    for optional_asset in ("SideStore.dSYMs.zip", "build-logs.zip"):
+        if (ROOT / optional_asset).exists():
+            assets.append(optional_asset)
+
+    assets_str = " ".join(f'"{a}"' for a in assets)
     run(
-        f'gh release upload "{release_tag}" '
-        f'SideStore.ipa SideStore.dSYMs.zip build-logs.zip '
+        f'gh release upload "{release_tag}" {repo_flag} '
+        f'{assets_str} '
         f'--clobber'
     )
-
-    run(f'git tag -f "{release_tag}" "{commit_sha}"')
-    run(f'git push origin "refs/tags/{release_tag}" --force')
 
 
 def getFormattedUploadMsg(release_name, commit_sha, repo, upstream_block, built_time, built_date, marketing_version, is_stable):

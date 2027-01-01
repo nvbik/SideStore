@@ -13,6 +13,15 @@ internal protocol OperationLogging {
 
 internal extension OperationLogging {
 
+    static func debugLog(_ text: @autoclosure () -> String) {
+        let message = text()
+        if !message.isEmpty && message.allSatisfy({ $0 == "\n" || $0 == "\r" }) {
+            print(message, terminator: "")
+        } else {
+            print("\(getOperationsLogTag(level: "[D]"))\(message)")
+        }
+    }
+
     func debugLog(_ text: @autoclosure () -> String) {
         let message = text()
         if !message.isEmpty && message.allSatisfy({ $0 == "\n" || $0 == "\r" }) {

@@ -5,6 +5,7 @@ import json
 import subprocess
 from pathlib import Path
 import argparse
+import os
 import sys
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -150,7 +151,7 @@ def main():
         "size": file_size(ipa_path),
         "sha256": sha256(ipa_path),
         "download_url": (
-            "https://github.com/SideStore/SideStore/releases/download/"
+            f"https://github.com/{os.environ.get('GITHUB_REPOSITORY') or 'SideStore/SideStore'}/releases/download/"
             f"{args.release_tag}/SideStore.ipa"
         ),
         "localized_description": localized_description,
