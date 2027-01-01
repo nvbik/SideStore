@@ -175,22 +175,53 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
                     throw error
                 }
                 
-                content.title = NSLocalizedString("Refreshed Apps", comment: "")
-                content.body = NSLocalizedString("All apps have been refreshed.", comment: "")
+                let now = Date()
+                var appSummaries: [(name: String, expirationDate: Date)] = []
+                for (_, appResult) in results {
+                    guard case let .success(installedApp) = appResult else { continue }
+                    var appName = ""
+                    var expDate = now
+                    if let ctx = installedApp.managedObjectContext {
+                        ctx.performAndWait {
+                            appName = installedApp.name
+                            expDate = installedApp.expirationDate
+                        }
+                    } else {
+                        appName = installedApp.name
+                        expDate = installedApp.expirationDate
+                    }
+                    if !appName.isEmpty {
+                        appSummaries.append((name: appName, expirationDate: expDate))
+                    }
+                }
+                appSummaries.sort { $0.expirationDate < $1.expirationDate }
+
+                content.title = "Làm mới ứng dụng thành công"
+                if appSummaries.isEmpty {
+                    content.body = "Tất cả ứng dụng đã được làm mới."
+                } else {
+                    content.body = appSummaries.map { item in
+                        let remaining = ExpirationTimeFormatter.formatRemainingTime(until: item.expirationDate, from: now)
+                        return "• \(item.name): \(remaining)"
+                    }.joined(separator: "\n")
+                }
+                content.sound = .default
             } catch let opError as OperationError {
                 switch opError {
                 case .noConnection, .noVPN, .noInstalledApps:
                     shouldPresentAlert = false
                 default:
                     self.debugLog("Failed to refresh apps in background: \(opError)")
-                    content.title = NSLocalizedString("Failed to Refresh Apps", comment: "")
+                    content.title = "Làm mới ứng dụng thất bại"
                     content.body = opError.localizedDescription
+                    content.sound = .default
                     shouldPresentAlert = true
                 }
             } catch {
                 self.debugLog("Failed to refresh apps in background: \(error)")
-                content.title = NSLocalizedString("Failed to Refresh Apps", comment: "")
+                content.title = "Làm mới ứng dụng thất bại"
                 content.body = error.localizedDescription
+                content.sound = .default
                 shouldPresentAlert = true
             }
 

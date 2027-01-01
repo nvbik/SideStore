@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import UIKit
 import SideSign
 
 enum AnisetteProvider {
@@ -58,7 +59,24 @@ enum AnisetteProvider {
                 return false
             },
             onSuccess: { successfulServer in
+                let previousServer = UserDefaults.standard.menuAnisetteURL
                 UserDefaults.standard.menuAnisetteURL = successfulServer.absoluteString
+                if !previousServer.isEmpty && previousServer != successfulServer.absoluteString {
+                    Keychain.shared.adiPb = nil
+                    AnisetteDataManager.shared.clearCache()
+                    debugLog("[AnisetteProvider] Switched Anisette server from \(previousServer) to \(successfulServer.absoluteString); auto-reset adi.pb.")
+                    Task { @MainActor in
+                        let host = successfulServer.host ?? successfulServer.absoluteString
+                        let toast = ToastView(
+                            text: "Đã chuyển Anisette Server",
+                            detailText: "Đã tự động đặt lại adi.pb sang \(host)"
+                        )
+                        if let rootVC = UIApplication.shared.alt_keyWindow?.rootViewController {
+                            let presentingVC = rootVC.presentedViewController ?? rootVC
+                            toast.show(in: presentingVC)
+                        }
+                    }
+                }
                 debugLog("[AnisetteProvider] Successfully fetched Anisette data from \(successfulServer.absoluteString)")
             }
         )

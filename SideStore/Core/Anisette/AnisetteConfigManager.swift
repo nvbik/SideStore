@@ -130,14 +130,16 @@ public actor AnisetteConfigManager {
             return config
         }()
 
-        let resolvedClientInfo   = (udClientInfo?.isEmpty == false ? udClientInfo : fileConfig?.clientInfo) ?? AppConstants.Anisette.defaultClientInfo
+        let rawClientInfo        = (udClientInfo?.isEmpty == false ? udClientInfo : fileConfig?.clientInfo)
+        let resolvedClientInfo   = AppConstants.Anisette.normalizeClientInfo(rawClientInfo)
         let resolvedUserAgent    = (udUserAgent?.isEmpty == false ? udUserAgent : fileConfig?.userAgent) ?? AppConstants.Anisette.defaultUserAgent
         let resolvedDeviceID     = (udDeviceID?.isEmpty == false ? udDeviceID : fileConfig?.customDeviceID)
         let resolvedLocalUserID  = (udLocalUserID?.isEmpty == false ? udLocalUserID : fileConfig?.customLocalUserID)
         let resolvedLocale       = (udLocale?.isEmpty == false ? udLocale : fileConfig?.customLocale)
         let resolvedTimeZone     = (udTimeZone?.isEmpty == false ? udTimeZone : fileConfig?.customTimeZone)
         let resolvedXcode        = (udXcodeVersion?.isEmpty == false ? udXcodeVersion : fileConfig?.customXcodeVersion)
-        let resolvedSerialNumber = (udSerialNumber?.isEmpty == false ? udSerialNumber : fileConfig?.customSerialNumber)
+        let rawSerialNumber      = (udSerialNumber?.isEmpty == false ? udSerialNumber : fileConfig?.customSerialNumber)
+        let resolvedSerialNumber = AppConstants.Anisette.normalizeSerialNumber(rawSerialNumber)
         let resolvedRoutingInfo  = (udRoutingInfo?.isEmpty == false ? udRoutingInfo : fileConfig?.customRoutingInfo)
 
         return AnisetteConfig(
@@ -156,13 +158,13 @@ public actor AnisetteConfigManager {
     public func makeRequestHeaders() -> AnisetteRequestHeaders {
         let config = loadConfig()
         return AnisetteRequestHeaders().with {
-            $0.clientInfo = config.clientInfo.isEmpty ? AppConstants.Anisette.defaultClientInfo : config.clientInfo
+            $0.clientInfo = AppConstants.Anisette.normalizeClientInfo(config.clientInfo)
             $0.userAgent  = config.userAgent.isEmpty ? AppConstants.Anisette.defaultUserAgent : config.userAgent
             if let customLU = config.customLocalUserID, !customLU.isEmpty { $0.localUserID = customLU }
             if let customDev = config.customDeviceID, !customDev.isEmpty { $0.deviceID = customDev }
             if let loc = config.customLocale, !loc.isEmpty { $0.locale = loc }
             if let tz = config.customTimeZone, !tz.isEmpty { $0.timeZone = tz }
-            if let serial = config.customSerialNumber, !serial.isEmpty { $0.serialNumber = serial }
+            $0.serialNumber = AppConstants.Anisette.normalizeSerialNumber(config.customSerialNumber)
             if let routing = config.customRoutingInfo, !routing.isEmpty { $0.routingInfo = routing }
         }
     }
@@ -172,20 +174,23 @@ public actor AnisetteConfigManager {
     }
     
     public func saveConfig(_ config: AnisetteConfig) {
+        var normalizedConfig = config
+        normalizedConfig.clientInfo = AppConstants.Anisette.normalizeClientInfo(config.clientInfo)
+        normalizedConfig.customSerialNumber = AppConstants.Anisette.normalizeSerialNumber(config.customSerialNumber)
         let encoder = Foundation.JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
-        if let data = try? encoder.encode(config) {
+        if let data = try? encoder.encode(normalizedConfig) {
             try? data.write(to: configFileURL, options: .atomic)
         }
         let ud = UserDefaults.standard
-        ud.customAnisetteClientInfo   = config.clientInfo
+        ud.customAnisetteClientInfo   = normalizedConfig.clientInfo
         ud.customAnisetteUserAgent    = config.userAgent
         ud.customAnisetteDeviceID     = config.customDeviceID
         ud.customAnisetteLocalUserID  = config.customLocalUserID
         ud.customAnisetteLocale       = config.customLocale
         ud.customAnisetteTimeZone     = config.customTimeZone
         ud.customAnisetteXcodeVersion = config.customXcodeVersion
-        ud.customAnisetteSerialNumber = config.customSerialNumber
+        ud.customAnisetteSerialNumber = normalizedConfig.customSerialNumber
         ud.customAnisetteRoutingInfo  = config.customRoutingInfo
     }
     
@@ -232,8 +237,11 @@ public actor AnisetteConfigManager {
             )
         }
         
-        saveConfig(config)
-        return config
+        var normalizedConfig = config
+        normalizedConfig.clientInfo = AppConstants.Anisette.normalizeClientInfo(config.clientInfo)
+        normalizedConfig.customSerialNumber = AppConstants.Anisette.normalizeSerialNumber(config.customSerialNumber)
+        saveConfig(normalizedConfig)
+        return normalizedConfig
     }
     
     public func exportConfigData() -> Data? {
@@ -259,7 +267,8 @@ public actor AnisetteConfigManager {
 
         let config = AnisetteConfig(
             clientInfo: AppConstants.Anisette.defaultClientInfo,
-            userAgent: AppConstants.Anisette.defaultUserAgent
+            userAgent: AppConstants.Anisette.defaultUserAgent,
+            customSerialNumber: AppConstants.Anisette.defaultDeviceSerialNumber
         )
         return config
     }

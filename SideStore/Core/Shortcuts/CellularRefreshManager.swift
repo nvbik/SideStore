@@ -36,6 +36,7 @@ public final class CellularRefreshManager: @unchecked Sendable {
 
     public var isCellularMode: Bool {
         guard isSupported && isEnabled else { return false }
+        guard !ConnectionConfig.shared.useDirectConnection else { return false }
         return !minimuxer.network.isWifiSatisfied
     }
 
@@ -175,6 +176,10 @@ public final class CellularRefreshManager: @unchecked Sendable {
     @discardableResult
     public func turnOffDataIfNeeded(addOnDelay: TimeInterval = 0) async -> Bool {
         guard isSupported && isEnabled else { return false }
+        guard !ConnectionConfig.shared.useDirectConnection else {
+            debugLog("[CellularRefreshManager] Direct connection enabled, skipping turnOff shortcut.")
+            return false
+        }
         guard !didTurnOffData else { return false }
 
         // If Wi-Fi is active, skip running cellular toggle shortcuts
@@ -204,5 +209,84 @@ public final class CellularRefreshManager: @unchecked Sendable {
         let effectiveBaseDelay = turnOnDataBaseDelayOverride ?? AppConstants.Shortcuts.defaultTurnOnDataBaseDelay
         await sleep(baseDelay: effectiveBaseDelay, addOnDelay: addOnDelay)
         return success
+    }
+
+    // MARK: - Background 4G Profile Cache (Shortcuts Step 1 & Step 2)
+
+    public struct CachedAppProfiles: Codable, Sendable {
+        public let appName: String
+        public let bundleIdentifier: String
+        public let resignedBundleIdentifier: String
+        public let mainProfileFileName: String
+        public let extensionProfileFiles: [String: String]
+    }
+
+    public struct CachedRefreshManifest: Codable, Sendable {
+        public let createdAt: Date
+        public let apps: [CachedAppProfiles]
+    }
+
+    public var cachedProfilesDirectoryURL: URL {
+        let base = FileManager.default.altstoreSharedDirectory
+            ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("CellularRefreshProfiles", isDirectory: true)
+    }
+
+    private var cachedManifestURL: URL {
+        cachedProfilesDirectoryURL.appendingPathComponent("manifest.json")
+    }
+
+    public func clearCachedProfiles() {
+        try? FileManager.default.removeItem(at: cachedProfilesDirectoryURL)
+    }
+
+    public func saveCachedProfiles(
+        entries: [(appName: String, bundleIdentifier: String, resignedBundleIdentifier: String, mainProfileData: Data, extensionProfiles: [String: Data])]
+    ) throws -> CachedRefreshManifest {
+        let fm = FileManager.default
+        clearCachedProfiles()
+        try fm.createDirectory(at: cachedProfilesDirectoryURL, withIntermediateDirectories: true)
+
+        var manifestApps: [CachedAppProfiles] = []
+
+        for (index, entry) in entries.enumerated() {
+            let mainFileName = "profile_\(index)_main.mobileprovision"
+            let mainURL = cachedProfilesDirectoryURL.appendingPathComponent(mainFileName)
+            try entry.mainProfileData.write(to: mainURL, options: .atomic)
+
+            var extFiles: [String: String] = [:]
+            for (extIndex, (extBundleID, extData)) in entry.extensionProfiles.enumerated() {
+                let extFileName = "profile_\(index)_ext_\(extIndex).mobileprovision"
+                let extURL = cachedProfilesDirectoryURL.appendingPathComponent(extFileName)
+                try extData.write(to: extURL, options: .atomic)
+                extFiles[extBundleID] = extFileName
+            }
+
+            manifestApps.append(CachedAppProfiles(
+                appName: entry.appName,
+                bundleIdentifier: entry.bundleIdentifier,
+                resignedBundleIdentifier: entry.resignedBundleIdentifier,
+                mainProfileFileName: mainFileName,
+                extensionProfileFiles: extFiles
+            ))
+        }
+
+        let manifest = CachedRefreshManifest(createdAt: Date(), apps: manifestApps)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .prettyPrinted
+        let manifestData = try encoder.encode(manifest)
+        try manifestData.write(to: cachedManifestURL, options: .atomic)
+        return manifest
+    }
+
+    public func loadCachedProfilesManifest() -> CachedRefreshManifest? {
+        guard let data = try? Data(contentsOf: cachedManifestURL) else { return nil }
+        return try? JSONDecoder().decode(CachedRefreshManifest.self, from: data)
+    }
+
+    public func loadCachedProfileData(fileName: String) -> Data? {
+        let url = cachedProfilesDirectoryURL.appendingPathComponent(fileName)
+        return try? Data(contentsOf: url)
     }
 }

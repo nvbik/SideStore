@@ -491,7 +491,36 @@ public extension UserDefaults
         set { self.set(newValue, forKey: #function) }
     }
 
+    @objc var isExpirationNotificationsEnabled: Bool {
+        get { self.bool(forKey: #function) }
+        set { self.set(newValue, forKey: #function) }
+    }
+
+    @objc var expirationNotificationLeadDays: Int {
+        get { self.integer(forKey: #function) }
+        set { self.set(max(0, newValue), forKey: #function) }
+    }
+
+    @objc var expirationNotificationLeadHours: Int {
+        get { self.integer(forKey: #function) }
+        set { self.set(max(0, newValue), forKey: #function) }
+    }
+
+    @objc var expirationNotificationRepeatHours: Int {
+        get { self.integer(forKey: #function) }
+        set { self.set(max(0, newValue), forKey: #function) }
+    }
+
+    @objc var expirationNotificationExcludedBundleIDs: [String] {
+        get { self.stringArray(forKey: #function) ?? [] }
+        set { self.set(newValue, forKey: #function) }
+    }
+
     @objc var useLocalVPN: Bool {
+        get { self.bool(forKey: #function) }
+        set { self.set(newValue, forKey: #function) }
+    }
+    @objc var useDirectConnection: Bool {
         get { self.bool(forKey: #function) }
         set { self.set(newValue, forKey: #function) }
     }
@@ -536,8 +565,8 @@ public extension UserDefaults
             #keyPath(UserDefaults.keepAnisetteDataAfterLogout): true,
             #keyPath(UserDefaults.keepAnisetteHeadersAfterLogout): true,
             #keyPath(UserDefaults.keepSideSignHeadersAfterLogout): true,
-            #keyPath(UserDefaults.isBackgroundRefreshEnabled): true,
-            #keyPath(UserDefaults.isBackgroundServiceEnabled): true,
+            #keyPath(UserDefaults.isBackgroundRefreshEnabled): false,
+            #keyPath(UserDefaults.isBackgroundServiceEnabled): false,
             #keyPath(UserDefaults.isBetaUpdatesEnabled): false,
             #keyPath(UserDefaults.permissionCheckingDisabled): true,
             #keyPath(UserDefaults.isBundleIDVerificationEnabled): true,
@@ -551,9 +580,10 @@ public extension UserDefaults
             #keyPath(UserDefaults.menuAnisetteList): AppConstants.Anisette.Servers.defaultSource,
             #keyPath(UserDefaults.menuAnisetteURL): AppConstants.Anisette.Servers.defaultServerURL,
             #keyPath(UserDefaults.isAnisetteOfflineMode): false,
-            #keyPath(UserDefaults.disableAnisetteRotation): false,
-            #keyPath(UserDefaults.useOnDeviceAnisette): true,
+            #keyPath(UserDefaults.disableAnisetteRotation): true,
+            #keyPath(UserDefaults.useOnDeviceAnisette): false,
             #keyPath(UserDefaults.useLocalVPN): true,
+            #keyPath(UserDefaults.useDirectConnection): false,
             #keyPath(UserDefaults.acceptIPv6ConnectionConfig): false,
             #keyPath(UserDefaults.isAutoRetryRemotePairingPortEnabled): true,
             #keyPath(UserDefaults.enableEMPforWireguard): false,
@@ -583,6 +613,11 @@ public extension UserDefaults
             #keyPath(UserDefaults.isRotateLogsOnStartupEnabled): true,
             #keyPath(UserDefaults.recreateDatabaseOnNextStart): false,
             #keyPath(UserDefaults.isCellularRefreshEnabled): false,
+            #keyPath(UserDefaults.isExpirationNotificationsEnabled): true,
+            #keyPath(UserDefaults.expirationNotificationLeadDays): 1,
+            #keyPath(UserDefaults.expirationNotificationLeadHours): 0,
+            #keyPath(UserDefaults.expirationNotificationRepeatHours): 6,
+            #keyPath(UserDefaults.expirationNotificationExcludedBundleIDs): [String](),
             #keyPath(UserDefaults.turnOffDataShortcutName): "TurnOffData",
             #keyPath(UserDefaults.turnOnDataShortcutName): "TurnOnData",
             #keyPath(UserDefaults.isPairingReset): true,

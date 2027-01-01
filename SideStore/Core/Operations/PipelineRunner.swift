@@ -273,13 +273,15 @@ final class PipelineRunner: Sendable
             await WidgetDataManager.publishCurrentInstalledApps(in: dbContext)
             debugLog("[AppManager] performOperation: Reloading COMPLETE for widget timelines.")
             
-            if result.bundleIdentifier == StoreApp.altstoreAppID {
+            do {
                 let context = StandaloneOperationContext(steps: .scheduleExpirationWarningNotification, dbBackgroundContext: group.dbContext)
                 let scheduleNotifOp = try ScheduleExpirationWarningNotificationOperation(
                     installedApp: result,
                     context: context
                 )
                 try await scheduleNotifOp.execute()
+            } catch {
+                debugLog("[AppManager] performOperation: Failed to schedule expiration warning notification: \(error)")
             }
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
         } catch {

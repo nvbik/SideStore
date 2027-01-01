@@ -65,6 +65,23 @@ struct UserCustomizationsView: View {
 
     @State private var isFreeAccount: Bool = false
 
+    // Expiration Notifications state
+    struct ExpirationAppItem: Identifiable, Hashable {
+        let id: String // resignedBundleIdentifier
+        let bundleIdentifier: String
+        let name: String
+        let expirationDate: Date
+    }
+    @State private var isExpirationNotificationsEnabled: Bool = UserDefaults.standard.isExpirationNotificationsEnabled
+    @State private var expirationLeadDays: Int = UserDefaults.standard.expirationNotificationLeadDays
+    @State private var expirationLeadHours: Int = UserDefaults.standard.expirationNotificationLeadHours
+    @State private var expirationRepeatHours: Int = UserDefaults.standard.expirationNotificationRepeatHours
+    @State private var excludedExpirationBundleIDs: Set<String> = Set(UserDefaults.standard.expirationNotificationExcludedBundleIDs)
+    @State private var installedNotificationApps: [ExpirationAppItem] = []
+
+    // Erase All Data state
+    @State private var showEraseAllDataConfirmation: Bool = false
+
     struct EditDialogState: Identifiable {
         let id = UUID()
         let title: String
@@ -434,6 +451,12 @@ struct UserCustomizationsView: View {
                     .background(Color.settingsRowBackground)
                     .cornerRadius(14)
                 }
+
+                // Section 7: EXPIRATION NOTIFICATIONS
+                expirationNotificationsSection
+
+                // Section 8: DỮ LIỆU ỨNG DỤNG
+                appDataManagementSection
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -526,8 +549,19 @@ struct UserCustomizationsView: View {
         } message: {
             Text(editDialog?.message ?? "")
         }
+        .alert("Xóa toàn bộ dữ liệu SideStore?", isPresented: $showEraseAllDataConfirmation) {
+            SwiftUI.Button("Xóa toàn bộ dữ liệu", role: .destructive) {
+                Task {
+                    await MaintenanceManager.eraseAllData()
+                }
+            }
+            SwiftUI.Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Thao tác này sẽ xóa sạch tài khoản Apple ID, Keychain, UserDefaults (gồm App Group), thông báo chờ, pairing file, cơ sở dữ liệu Core Data, bộ nhớ đệm và tự đóng ứng dụng để khởi tạo lại từ đầu. Bạn có chắc chắn muốn tiếp tục?")
+        }
         .task {
             isFreeAccount = (try? await AuthManager.shared.getAuthenticatedTeam())?.type == .free
+            await loadInstalledAppsForNotifications()
         }
     }
 
@@ -1012,6 +1046,256 @@ struct UserCustomizationsView: View {
     }
 
 
+
+    @ViewBuilder
+    private var expirationNotificationsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("EXPIRATION NOTIFICATIONS")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.6))
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                toggleRow(
+                    title: "Thông báo sắp hết hạn",
+                    subtitle: "Cảnh báo trước khi ứng dụng đã cài hết hạn",
+                    isOn: Binding(
+                        get: { isExpirationNotificationsEnabled },
+                        set: { newValue in
+                            isExpirationNotificationsEnabled = newValue
+                            UserDefaults.standard.isExpirationNotificationsEnabled = newValue
+                            rescheduleExpirationNotifications()
+                        }
+                    )
+                )
+
+                Group {
+                    divider
+
+                    textFieldRow(
+                        title: "Báo trước (ngày)",
+                        subtitle: "Số ngày báo trước khi hết hạn (mặc định: 1)",
+                        placeholder: "1",
+                        value: String(expirationLeadDays),
+                        unit: "ngày"
+                    ) {
+                        editingValueText = String(expirationLeadDays)
+                        editDialog = EditDialogState(
+                            title: "Báo trước (ngày)",
+                            message: "Nhập số ngày muốn nhận thông báo trước khi ứng dụng hết hạn (mặc định 1).",
+                            placeholder: "1",
+                            keyboardType: .numberPad,
+                            onSave: { raw in
+                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let value = max(0, Int(trimmed) ?? 1)
+                                expirationLeadDays = value
+                                UserDefaults.standard.expirationNotificationLeadDays = value
+                                rescheduleExpirationNotifications()
+                            }
+                        )
+                    }
+
+                    divider
+
+                    textFieldRow(
+                        title: "Báo trước (giờ)",
+                        subtitle: "Số giờ cộng thêm báo trước khi hết hạn (mặc định: 0)",
+                        placeholder: "0",
+                        value: String(expirationLeadHours),
+                        unit: "giờ"
+                    ) {
+                        editingValueText = String(expirationLeadHours)
+                        editDialog = EditDialogState(
+                            title: "Báo trước (giờ)",
+                            message: "Nhập số giờ muốn cộng thêm vào mốc báo trước (mặc định 0).",
+                            placeholder: "0",
+                            keyboardType: .numberPad,
+                            onSave: { raw in
+                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let value = max(0, Int(trimmed) ?? 0)
+                                expirationLeadHours = value
+                                UserDefaults.standard.expirationNotificationLeadHours = value
+                                rescheduleExpirationNotifications()
+                            }
+                        )
+                    }
+
+                    divider
+
+                    textFieldRow(
+                        title: "Thời gian báo lại",
+                        subtitle: "Khoảng lặp lại thông báo theo giờ (mặc định: 6, nhập 0 để không lặp)",
+                        placeholder: "6",
+                        value: String(expirationRepeatHours),
+                        unit: expirationRepeatHours == 0 ? "(Không lặp)" : "giờ"
+                    ) {
+                        editingValueText = String(expirationRepeatHours)
+                        editDialog = EditDialogState(
+                            title: "Thời gian báo lại (giờ)",
+                            message: "Nhập số giờ lặp lại thông báo (mặc định 6, nhập 0 để tắt lặp lại).",
+                            placeholder: "6",
+                            keyboardType: .numberPad,
+                            onSave: { raw in
+                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let value = max(0, Int(trimmed) ?? 6)
+                                expirationRepeatHours = value
+                                UserDefaults.standard.expirationNotificationRepeatHours = value
+                                rescheduleExpirationNotifications()
+                            }
+                        )
+                    }
+
+                    divider
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Ứng dụng nhận thông báo")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                            Spacer()
+                            SwiftUI.Button("Chọn tất cả") {
+                                excludedExpirationBundleIDs.removeAll()
+                                UserDefaults.standard.expirationNotificationExcludedBundleIDs = []
+                                rescheduleExpirationNotifications()
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Color(uiColor: ThemeManager.shared.primaryColor))
+
+                            Text("|")
+                                .font(.system(size: 13))
+                                .foregroundColor(Color.white.opacity(0.3))
+
+                            SwiftUI.Button("Bỏ chọn tất cả") {
+                                let allIDs = Set(installedNotificationApps.map(\.id))
+                                excludedExpirationBundleIDs = allIDs
+                                UserDefaults.standard.expirationNotificationExcludedBundleIDs = Array(allIDs)
+                                rescheduleExpirationNotifications()
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.orange)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
+
+                        if installedNotificationApps.isEmpty {
+                            Text("Chưa có ứng dụng nào đang hoạt động.")
+                                .font(.system(size: 13))
+                                .foregroundColor(Color.white.opacity(0.5))
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 12)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(installedNotificationApps) { app in
+                                    let isSelected = !excludedExpirationBundleIDs.contains(app.id) && !excludedExpirationBundleIDs.contains(app.bundleIdentifier)
+                                    SwiftUI.Button {
+                                        if isSelected {
+                                            excludedExpirationBundleIDs.insert(app.id)
+                                        } else {
+                                            excludedExpirationBundleIDs.remove(app.id)
+                                            excludedExpirationBundleIDs.remove(app.bundleIdentifier)
+                                        }
+                                        UserDefaults.standard.expirationNotificationExcludedBundleIDs = Array(excludedExpirationBundleIDs)
+                                        rescheduleExpirationNotifications()
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(app.name)
+                                                    .font(.system(size: 15, weight: .semibold))
+                                                    .foregroundColor(.white)
+                                                Text(ExpirationTimeFormatter.formatRemainingTime(until: app.expirationDate))
+                                                    .font(.system(size: 12))
+                                                    .foregroundColor(Color.white.opacity(0.6))
+                                            }
+                                            Spacer()
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 20))
+                                                .foregroundColor(isSelected ? .green : Color.white.opacity(0.35))
+                                        }
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 10)
+                                        .contentShape(Rectangle())
+                                    }
+
+                                    if app.id != installedNotificationApps.last?.id {
+                                        divider
+                                    }
+                                }
+                            }
+                            .padding(.bottom, 4)
+                        }
+                    }
+                }
+                .disabled(!isExpirationNotificationsEnabled)
+                .opacity(isExpirationNotificationsEnabled ? 1.0 : 0.45)
+            }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
+    }
+
+    @ViewBuilder
+    private var appDataManagementSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("DỮ LIỆU ỨNG DỤNG")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.6))
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                SwiftUI.Button(role: .destructive) {
+                    showEraseAllDataConfirmation = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Xóa toàn bộ dữ liệu SideStore")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(.red)
+                            Text("Xóa tài khoản Apple ID, Keychain, UserDefaults, pairing file, Core Data, bộ nhớ đệm và thoát ứng dụng")
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundColor(Color.white.opacity(0.6))
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.red)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 50)
+                }
+            }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
+    }
+
+    private func loadInstalledAppsForNotifications() async {
+        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        let items: [ExpirationAppItem] = await context.perform {
+            InstalledApp.fetchActiveApps(in: context)
+                .sorted { $0.expirationDate < $1.expirationDate }
+                .map {
+                    ExpirationAppItem(
+                        id: $0.resignedBundleIdentifier,
+                        bundleIdentifier: $0.bundleIdentifier,
+                        name: $0.name,
+                        expirationDate: $0.expirationDate
+                    )
+                }
+        }
+        await MainActor.run {
+            installedNotificationApps = items
+        }
+    }
+
+    private func rescheduleExpirationNotifications() {
+        Task {
+            let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+            await ScheduleExpirationWarningNotificationOperation.rescheduleAll(in: context)
+        }
+    }
 
     private var divider: some View {
         Rectangle()

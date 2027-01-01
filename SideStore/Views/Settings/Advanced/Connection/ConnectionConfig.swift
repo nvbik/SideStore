@@ -38,6 +38,13 @@ final class ConnectionConfig: ObservableObject {
         didSet { Self.useLocalVPNStorage = useLocalVPN }
     }
 
+    @Published var useDirectConnection: Bool = useDirectConnectionStorage {
+        didSet { Self.useDirectConnectionStorage = useDirectConnection }
+    }
+    @Published var directLockdownInterface: String?
+    @Published var directLockdownIp: String?
+    @Published var directLockdownReachable: Bool = false
+
     @Published var wireguardServerHost: String = wireguardServerHostStorage {
         didSet { Self.wireguardServerHostStorage = wireguardServerHost }
     }
@@ -59,6 +66,11 @@ final class ConnectionConfig: ObservableObject {
     private static var useLocalVPNStorage: Bool {
         get { UserDefaults.standard.useLocalVPN }
         set { UserDefaults.standard.useLocalVPN = newValue }
+    }
+
+    private static var useDirectConnectionStorage: Bool {
+        get { UserDefaults.standard.useDirectConnection }
+        set { UserDefaults.standard.useDirectConnection = newValue }
     }
 
     private static var wireguardServerHostStorage: String {

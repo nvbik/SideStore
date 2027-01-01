@@ -9,12 +9,16 @@
 import Foundation
 import CoreData
 import SideSign
+import UserNotifications
+#if !os(tvOS)
+import WidgetKit
+#endif
 
 public final class MaintenanceManager {
     public static let shared = MaintenanceManager()
 
     // Increment this counter whenever you want to trigger another maintenance pass in future updates
-    public static let currentMaintenanceCounter = 7
+    public static let currentMaintenanceCounter = 8
 
     public static let maintenanceCounterFileName = ".maintenance_counter"
 
@@ -87,6 +91,14 @@ public final class MaintenanceManager {
                 SideSignConfigManager.shared.resetToDefaults()
             case 7:
                 await migratePairingFiles()
+            case 8:
+                let currentSerial = UserDefaults.standard.customAnisetteSerialNumber
+                let normalizedSerial = AppConstants.Anisette.normalizeSerialNumber(currentSerial)
+                if currentSerial != normalizedSerial {
+                    UserDefaults.standard.customAnisetteSerialNumber = normalizedSerial
+                    debugLog("[MaintenanceManager] Migrated retired Anisette serial number to \(normalizedSerial).")
+                }
+                AnisetteDataManager.shared.clearCache()
             default:
                 break
             }
@@ -94,6 +106,88 @@ public final class MaintenanceManager {
 
         completedCounter = Self.currentMaintenanceCounter
         debugLog("[MaintenanceManager] Maintenance up to counter \(Self.currentMaintenanceCounter) complete.")
+    }
+
+    public static func eraseAllData() async {
+        await shared.eraseAllData()
+    }
+
+    public func eraseAllData() async {
+        debugLog("[MaintenanceManager] Starting full SideStore data wipe...")
+
+        // 1. Sign out Apple ID & clear signing certs / Anisette / SideSign headers
+        await AuthManager.shared.signOut(
+            keepCertificate: false,
+            keepAnisetteData: false,
+            keepAnisetteHeaders: false,
+            keepSideSignHeaders: false
+        )
+
+        // 2. Clear all Keychain items
+        Keychain.shared.clearAll()
+        AnisetteDataManager.shared.clearCache()
+
+        // 3. Cancel all pending & delivered local notifications
+        #if !os(tvOS)
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+        #endif
+
+        // 4. Clear UserDefaults (standard + App Group)
+        if let bundleID = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: bundleID)
+            UserDefaults.standard.synchronize()
+        }
+        if let appGroup = Bundle.main.altstoreAppGroup,
+           let groupDefaults = UserDefaults(suiteName: appGroup) {
+            groupDefaults.removePersistentDomain(forName: appGroup)
+            groupDefaults.synchronize()
+        }
+
+        // 5. Remove Core Data SQLite files, pairing files, caches, Documents, Application Support, tmp, and App Group container
+        let fm = FileManager.default
+        let dbDir = PersistentContainer.defaultDirectoryURL()
+        let dbBaseNames = [AppConstants.Database.fileName, AppConstants.Database.legacyFileName]
+        let dbExts = ["", "-wal", "-shm"]
+        for baseName in dbBaseNames {
+            for ext in dbExts {
+                try? fm.removeItem(at: dbDir.appendingPathComponent("\(baseName)\(ext)"))
+            }
+        }
+
+        let directoriesToWipe: [URL?] = [
+            fm.documentsDirectory,
+            fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
+            fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+            fm.temporaryDirectory,
+            fm.altstoreSharedDirectory
+        ]
+
+        for dir in directoriesToWipe.compactMap({ $0 }) {
+            if let contents = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: []) {
+                for item in contents {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
+
+        // Also wipe Library/anisette-*.json files if present
+        if let libraryDir = fm.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            try? fm.removeItem(at: libraryDir.appendingPathComponent("anisette-config.json"))
+            try? fm.removeItem(at: libraryDir.appendingPathComponent("anisette-server-headers.json"))
+        }
+
+        #if !os(tvOS)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+
+        debugLog("[MaintenanceManager] Full SideStore data wipe completed. Exiting app...")
+
+        // 6. Terminate app so it initializes cleanly on next launch
+        await MainActor.run {
+            exit(0)
+        }
     }
 
 }

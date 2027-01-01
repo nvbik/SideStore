@@ -58,6 +58,9 @@ struct ConnectionConfigView: View {
     @Environment(\.presentationMode) var presentationMode
     @ObservedObject private var config = ConnectionConfig.shared
     @State private var draftUseLocalVPN: Bool = ConnectionConfig.shared.useLocalVPN
+    @State private var draftUseDirectConnection: Bool = ConnectionConfig.shared.useDirectConnection
+    @State private var isProbingDirectLockdown: Bool = false
+    @State private var directProbeResult: DirectLockdownProbeResult?
     @State private var draftOverrideTunnelPeerIp: String = ConnectionConfig.shared.overrideTunnelPeerIp
     @State private var draftRemoteServerIp: String = ConnectionConfig.shared.remoteServerIp
     @State private var draftRemotePairingPortOverride: String = ""
@@ -73,10 +76,99 @@ struct ConnectionConfigView: View {
         ZStack {
             List {
                 Section {
+                    Toggle("Kết nối trực tiếp không VPN (Wi-Fi / Hotspot)", isOn: $draftUseDirectConnection)
+                        .onChange(of: draftUseDirectConnection) { enabled in
+                            if enabled {
+                                draftUseLocalVPN = false
+                            }
+                        }
                     Toggle("Use Local VPN", isOn: $draftUseLocalVPN)
+                        .onChange(of: draftUseLocalVPN) { enabled in
+                            if enabled {
+                                draftUseDirectConnection = false
+                            }
+                        }
+                } footer: {
+                    Text("Kết nối trực tiếp (ldprobe) dùng socket IPv6 dual-stack gắn với lo0 (::ffff:<IP>:62078) qua Wi-Fi (en0) hoặc Điểm truy cập cá nhân (bridge100), không cần VPN vòng lặp. Yêu cầu file ghép nối Classic Lockdown.")
                 }
 
-                if draftUseLocalVPN {
+                if draftUseDirectConnection {
+                    Section {
+                        let detected = DirectLockdownManager.shared.preferredCandidate()
+                        networkConfigRow(
+                            label: "Giao diện",
+                            text: Binding<String?>(
+                                get: {
+                                    if let c = directProbeResult?.candidate ?? detected {
+                                        return "\(c.interfaceName) (\(c.roleLabel))"
+                                    }
+                                    return nil
+                                },
+                                set: { _ in }
+                            ),
+                            editable: false
+                        )
+                        networkConfigRow(
+                            label: "Địa chỉ IP nội bộ",
+                            text: Binding<String?>(
+                                get: { directProbeResult?.candidate?.ip ?? detected?.ip ?? config.directLockdownIp },
+                                set: { _ in }
+                            ),
+                            editable: false
+                        )
+                        networkConfigRow(
+                            label: "lockdownd (62078)",
+                            text: Binding<String?>(
+                                get: {
+                                    if let result = directProbeResult {
+                                        if result.reachable {
+                                            let ms = result.latencyMs.map { " (\($0) ms)" } ?? ""
+                                            return "Khả dụng\(ms)"
+                                        }
+                                        return "Không phản hồi"
+                                    }
+                                    return config.directLockdownReachable ? "Khả dụng" : "Chưa kiểm tra"
+                                },
+                                set: { _ in }
+                            ),
+                            editable: false,
+                            textColor: (directProbeResult?.reachable ?? config.directLockdownReachable) ? .green : (directProbeResult == nil ? .gray : .red)
+                        )
+                        if let qType = directProbeResult?.queryType {
+                            networkConfigRow(
+                                label: "QueryType",
+                                text: Binding<String?>(get: { qType }, set: { _ in }),
+                                editable: false,
+                                textColor: .green
+                            )
+                        }
+                        if let errMsg = directProbeResult?.errorMessage {
+                            Text(errMsg)
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                        }
+                        SButton {
+                            Task {
+                                isProbingDirectLockdown = true
+                                directProbeResult = await DirectLockdownManager.shared.probeDirectLockdown()
+                                isProbingDirectLockdown = false
+                            }
+                        } label: {
+                            HStack {
+                                if isProbingDirectLockdown {
+                                    ProgressView()
+                                        .padding(.trailing, 6)
+                                }
+                                Text(isProbingDirectLockdown ? "Đang kiểm tra lockdownd..." : "Kiểm tra kết nối trực tiếp (ldprobe)")
+                            }
+                        }
+                        .disabled(isProbingDirectLockdown)
+                    } header: {
+                        Text("Kết nối trực tiếp (ldprobe)")
+                    } footer: {
+                        Text("Bật Wi-Fi hoặc Điểm truy cập cá nhân (Personal Hotspot) để thiết bị có địa chỉ en0 hoặc bridge100. Không hoạt động ở chế độ máy bay hoặc chỉ bật 4G/5G mà không bật Hotspot.")
+                    }
+                } else if draftUseLocalVPN {
                     Section(header: Text("Auto Discovered from network")) {
                         Group {
                             networkConfigRow(label: "Tunnel IP", text: Binding<String?>(get: { config.formattedTunnelIface }, set: { _ in }), editable: false)
@@ -188,6 +280,7 @@ struct ConnectionConfigView: View {
             .disabled(showConfirmDialog)
             .onAppear {
                 draftUseLocalVPN = config.useLocalVPN
+                draftUseDirectConnection = config.useDirectConnection
                 draftOverrideTunnelPeerIp = config.overrideTunnelPeerIp
                 draftRemoteServerIp = config.remoteServerIp
                 let portOverride = UserDefaults.standard.remotePairingPortOverride
@@ -268,7 +361,9 @@ struct ConnectionConfigView: View {
     private func validateInputs() -> String? {
         let acceptIPv6 = UserDefaults.standard.acceptIPv6ConnectionConfig
 
-        if draftUseLocalVPN {
+        if draftUseDirectConnection {
+            // Direct connection discovers local Wi-Fi (en0) or Hotspot (bridge100) IP automatically
+        } else if draftUseLocalVPN {
             let overridePeer = draftOverrideTunnelPeerIp.trimmingCharacters(in: .whitespacesAndNewlines)
             if !overridePeer.isEmpty && isIPv6Address(overridePeer) {
                 guard acceptIPv6 else {
@@ -326,7 +421,8 @@ struct ConnectionConfigView: View {
             self.showValidationErrorAlert = true
             return
         }
-        config.useLocalVPN = draftUseLocalVPN
+        config.useDirectConnection = draftUseDirectConnection
+        config.useLocalVPN = draftUseDirectConnection ? false : draftUseLocalVPN
         config.overrideTunnelPeerIp = draftOverrideTunnelPeerIp
         config.remoteServerIp = draftRemoteServerIp
         config.wireguardServerHost = draftWireGuardServerHost.trimmingCharacters(in: .whitespaces)

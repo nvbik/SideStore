@@ -64,13 +64,37 @@ public enum AppConstants {
     public enum Anisette {
         public static let hiddenBaseDirectoryName     = ".anisette"
         public static let appSupportSubdirectory      = "SideStore"
-        public static let defaultDeviceSerialNumber   = "0"
+        public static let defaultDeviceSerialNumber   = "C02000010000"
+        public static let retiredSerialNumbers: Set<String> = ["0", "C02000000000"]
         public static let defaultODAMetadataURL       = URL(string: "https://zzz.haus/oda.json")!
         public static var defaultODAMetadataURLString: String { defaultODAMetadataURL.absoluteString }
 
-        // Proxied from upstream SideSign
-        public static let defaultClientInfo           = Constants.Anisette.defaultClientInfo
+        // Proxied from upstream SideSign (normalized to prevent Apple GSA HTTP 503)
+        public static let fallbackClientInfo          = "<MacBookPro13,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+        public static let defaultClientInfo           = normalizeClientInfo(Constants.Anisette.defaultClientInfo)
         public static let defaultUserAgent            = Constants.Anisette.defaultUserAgent
+
+        public static func normalizeClientInfo(_ raw: String?) -> String {
+            let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !trimmed.isEmpty else {
+                return fallbackClientInfo
+            }
+            if trimmed.contains("com.apple.dt.Xcode") {
+                return fallbackClientInfo
+            }
+            return trimmed.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;")
+        }
+
+        public static func normalizeSerialNumber(_ raw: String?) -> String {
+            let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !trimmed.isEmpty else {
+                return defaultDeviceSerialNumber
+            }
+            if retiredSerialNumbers.contains(trimmed.uppercased()) {
+                return defaultDeviceSerialNumber
+            }
+            return trimmed
+        }
 
         public enum URLs {
             public static let grandSlamLookup = Constants.Anisette.URLs.grandSlamLookup
@@ -96,7 +120,7 @@ public enum AppConstants {
 
         public enum Servers {
             public static let defaultSource        = "https://servers.sidestore.io/servers.json"
-            public static let defaultServerURL     = "https://ani.sidestore.io"
+            public static let defaultServerURL     = "https://mac-ani.jkcoxson.com"
             public static let connectivityCheckURL = URL(string: "https://www.apple.com/library/test/success.html")!
         }
 

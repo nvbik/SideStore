@@ -29,6 +29,28 @@ public struct ShortcutsProvider: AppShortcutsProvider
                     ],
                     shortTitle: "Install IPA",
                     systemImageName: "square.and.arrow.down")
+
+        AppShortcut(intent: InstalledAppsExpirationIntent(),
+                    phrases: [
+                        "Xem số ngày còn lại trong \(.applicationName)",
+                        "Kiểm tra hạn ứng dụng \(.applicationName)",
+                    ],
+                    shortTitle: "Xem số ngày còn lại",
+                    systemImageName: "clock.badge.checkmark")
+
+        AppShortcut(intent: PrepareCellularRefreshIntent(),
+                    phrases: [
+                        "Tải Profile làm mới 4G với \(.applicationName)",
+                    ],
+                    shortTitle: "4G Bước 1: Tải Profile",
+                    systemImageName: "arrow.down.circle")
+
+        AppShortcut(intent: ApplyCellularRefreshIntent(),
+                    phrases: [
+                        "Cài Profile làm mới 4G với \(.applicationName)",
+                    ],
+                    shortTitle: "4G Bước 2: Cài Profile",
+                    systemImageName: "checkmark.shield")
     }
     
     public static var shortcutTileColor: ShortcutTileColor {

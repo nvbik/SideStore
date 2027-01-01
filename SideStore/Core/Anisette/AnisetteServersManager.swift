@@ -25,6 +25,37 @@ public actor AnisetteServersManager {
     public static let shared = AnisetteServersManager()
     public static let defaultSource = AppConstants.Anisette.Servers.defaultSource
 
+    public static let builtInServers: [AnisetteServerItem] = [
+        AnisetteServerItem(name: "iLoader", address: "https://ani.iloader.app", isHidden: false),
+        AnisetteServerItem(name: "StikStore 3", address: "https://ani3.stikstore.app", isHidden: false),
+        AnisetteServerItem(name: "StikStore 2", address: "https://ani2.stikstore.app", isHidden: false),
+    ]
+
+    private static func normalizedAddress(_ address: String) -> String {
+        address.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
+    }
+
+    private func mergingBuiltInServers(into items: [AnisetteServerItem], preserving existing: [AnisetteServerItem] = []) -> [AnisetteServerItem] {
+        var result = items
+        let existingByAddr = Dictionary(existing.map { (Self.normalizedAddress($0.address), $0) }, uniquingKeysWith: { first, _ in first })
+        var presentAddrs = Set(result.map { Self.normalizedAddress($0.address) })
+
+        for builtIn in Self.builtInServers {
+            let key = Self.normalizedAddress(builtIn.address)
+            if !presentAddrs.contains(key) {
+                if let saved = existingByAddr[key] {
+                    result.append(AnisetteServerItem(name: builtIn.name, address: builtIn.address, isHidden: saved.isHidden))
+                } else {
+                    result.append(builtIn)
+                }
+                presentAddrs.insert(key)
+            }
+        }
+        return result
+    }
+
     private var inMemoryServersCache: [AnisetteServerItem]?
     private var isSyncing: Bool = false
 
@@ -72,7 +103,10 @@ public actor AnisetteServersManager {
 
         guard fileManager.fileExists(atPath: targetURL.path),
               let data = try? Data(contentsOf: targetURL) else {
-            return []
+            let defaults = [
+                AnisetteServerItem(name: "mac-ani (jkcoxson)", address: AppConstants.Anisette.Servers.defaultServerURL, isHidden: false)
+            ]
+            return mergingBuiltInServers(into: defaults)
         }
 
         let decoder = Foundation.JSONDecoder()
@@ -89,6 +123,7 @@ public actor AnisetteServersManager {
             }
         }
 
+        items = mergingBuiltInServers(into: items, preserving: items)
         inMemoryServersCache = items
         return items
     }
@@ -107,8 +142,12 @@ public actor AnisetteServersManager {
 
         let active = items.filter { !$0.isHidden }.map(\.address)
         let currentURL = UserDefaults.standard.menuAnisetteURL
-        if !active.contains(currentURL), let first = active.first {
-            UserDefaults.standard.menuAnisetteURL = first
+        if !active.contains(currentURL) {
+            if active.contains(AppConstants.Anisette.Servers.defaultServerURL) {
+                UserDefaults.standard.menuAnisetteURL = AppConstants.Anisette.Servers.defaultServerURL
+            } else if let first = active.first {
+                UserDefaults.standard.menuAnisetteURL = first
+            }
         }
     }
 
@@ -247,14 +286,14 @@ public actor AnisetteServersManager {
                 }
             }
 
-            let rawItems = parsedServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
+            let rawItems = mergingBuiltInServers(into: parsedServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) })
             saveLocalServers(rawItems)
             return rawItems
         } else {
             inMemoryServersCache = nil
             let sourceURL = UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList
             let remoteServers = try await fetchRemoteServers(serverSource: sourceURL)
-            let rawItems = remoteServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
+            let rawItems = mergingBuiltInServers(into: remoteServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) })
             saveLocalServers(rawItems)
             return rawItems
         }
@@ -367,6 +406,9 @@ public actor AnisetteServersManager {
         for newRemote in remainingRemote {
             mergedItems.append(AnisetteServerItem(name: newRemote.name, address: newRemote.address, isHidden: false))
         }
+
+        // 3. Always retain built-in Anisette servers
+        mergedItems = mergingBuiltInServers(into: mergedItems, preserving: localItems)
 
         saveLocalServers(mergedItems)
         return mergedItems

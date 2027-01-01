@@ -137,7 +137,20 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
                 return (account, session)
             } catch {
                 self.debugLog("[SignInOperation] authenticationLoop: Attempt failed with error: \(error)")
-                await handler.handleSignInResult(.failure(error))
+                let nsErr = error as NSError
+                let reportedError: Error
+                if nsErr.code == -20970 || error.localizedDescription.contains("-20970") {
+                    reportedError = NSError(
+                        domain: nsErr.domain,
+                        code: -20970,
+                        userInfo: [
+                            NSLocalizedDescriptionKey: "Apple đã từ chối đăng nhập trước khi kiểm tra mật khẩu (lỗi -20970). Không đổi mật khẩu hay thử lặp lại nhiều lần để tránh khóa tài khoản. Hãy kiểm tra lại email Apple ID và đảm bảo Serial Number (X-Apple-I-SRL-NO) trong Settings → Anisette → Client Config là \(AppConstants.Anisette.defaultDeviceSerialNumber) (không dùng C02000000000 hoặc 0)."
+                        ]
+                    )
+                } else {
+                    reportedError = error
+                }
+                await handler.handleSignInResult(.failure(reportedError))
             }
         }
     }

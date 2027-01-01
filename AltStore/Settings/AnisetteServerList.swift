@@ -329,9 +329,26 @@ struct AnisetteServersView: View {
                 } else {
                     ForEach(Array(viewModel.visibleItems.enumerated()), id: \.element.id) { index, item in
                         SwiftUI.Button {
+                            let previousURL = selectedServerURL.isEmpty ? UserDefaults.standard.menuAnisetteURL : selectedServerURL
+                            let didChangeServer = !previousURL.isEmpty && previousURL != item.address
                             selectedServerURL = item.address
                             UserDefaults.standard.menuAnisetteURL = item.address
                             UserDefaults.standard.synchronize()
+
+                            if didChangeServer {
+                                Keychain.shared.adiPb = nil
+                                AnisetteDataManager.shared.clearCache()
+                                onResetAdiPb?()
+
+                                let toast = ToastView(
+                                    text: "Đã đổi Anisette Server",
+                                    detailText: "Đã tự động đặt lại adi.pb cho \(item.name)"
+                                )
+                                if let rootVC = UIApplication.shared.alt_keyWindow?.rootViewController {
+                                    let presentingVC = rootVC.presentedViewController ?? rootVC
+                                    toast.show(in: presentingVC)
+                                }
+                            }
                         } label: {
                             HStack(spacing: 12) {
                                 Text("#\(index + 1)")

@@ -41,13 +41,13 @@ class AnisetteDataViewModel: ObservableObject {
     func loadData() async {
         isOfflineMode = AnisetteConfigManager.shared.isOfflineMode
         let config = await AnisetteConfigManager.shared.loadConfig()
-        clientInfo = config.clientInfo
+        clientInfo = AppConstants.Anisette.normalizeClientInfo(config.clientInfo)
         userAgent = config.userAgent
         customDeviceID = config.customDeviceID ?? ""
         customLocalUserID = config.customLocalUserID ?? ""
         customLocale = config.customLocale ?? ""
         customTimeZone = config.customTimeZone ?? ""
-        customSerialNumber = config.customSerialNumber ?? ""
+        customSerialNumber = AppConstants.Anisette.normalizeSerialNumber(config.customSerialNumber)
         customRoutingInfo = config.customRoutingInfo ?? ""
         customXcodeVersion = config.customXcodeVersion ?? ""
         
@@ -81,6 +81,8 @@ class AnisetteDataViewModel: ObservableObject {
     
     func save() async {
         AnisetteConfigManager.shared.isOfflineMode = isOfflineMode
+        clientInfo = AppConstants.Anisette.normalizeClientInfo(clientInfo)
+        customSerialNumber = AppConstants.Anisette.normalizeSerialNumber(customSerialNumber)
         let config = AnisetteConfig(
             clientInfo: clientInfo,
             userAgent: userAgent,
@@ -89,7 +91,7 @@ class AnisetteDataViewModel: ObservableObject {
             customLocale: customLocale.isEmpty ? nil : customLocale,
             customTimeZone: customTimeZone.isEmpty ? nil : customTimeZone,
             customXcodeVersion: customXcodeVersion.isEmpty ? nil : customXcodeVersion,
-            customSerialNumber: customSerialNumber.isEmpty ? nil : customSerialNumber,
+            customSerialNumber: customSerialNumber,
             customRoutingInfo: customRoutingInfo.isEmpty ? nil : customRoutingInfo
         )
         await AnisetteConfigManager.shared.saveConfig(config)
@@ -104,7 +106,9 @@ class AnisetteDataViewModel: ObservableObject {
         }
         
         do {
-            let config = try Foundation.JSONDecoder().decode(AnisetteConfig.self, from: data)
+            var config = try Foundation.JSONDecoder().decode(AnisetteConfig.self, from: data)
+            config.clientInfo = AppConstants.Anisette.normalizeClientInfo(config.clientInfo)
+            config.customSerialNumber = AppConstants.Anisette.normalizeSerialNumber(config.customSerialNumber)
             
             clientInfo = config.clientInfo
             userAgent = config.userAgent
@@ -131,11 +135,10 @@ class AnisetteDataViewModel: ObservableObject {
         customLocalUserID = ""
         customLocale = ""
         customTimeZone = ""
-        customSerialNumber = ""
+        customSerialNumber = config.customSerialNumber ?? AppConstants.Anisette.defaultDeviceSerialNumber
         customRoutingInfo = ""
         customXcodeVersion = ""
         updateRawEditableJSON()
-        await save()
         showToast(text: "Reset to default configuration.")
     }
     
@@ -230,7 +233,7 @@ class AnisetteDataViewModel: ObservableObject {
         }
         
         if let val = getValue(forKeys: ["client_info", "clientInfo", "X-Mme-Client-Info"]) {
-            clientInfo = val
+            clientInfo = AppConstants.Anisette.normalizeClientInfo(val)
         }
         if let val = getValue(forKeys: ["user_agent", "userAgent", "User-Agent"]) {
             userAgent = val
@@ -248,7 +251,7 @@ class AnisetteDataViewModel: ObservableObject {
             customTimeZone = val
         }
         if let val = getValue(forKeys: ["custom_serial_number", "customSerialNumber", "X-Apple-I-SRL-NO", "serialNumber"]) {
-            customSerialNumber = val
+            customSerialNumber = AppConstants.Anisette.normalizeSerialNumber(val)
         }
         if let val = getValue(forKeys: ["custom_routing_info", "customRoutingInfo", "X-Apple-I-MD-RINFO", "routingInfo"]) {
             customRoutingInfo = val
